@@ -228,8 +228,9 @@ def _render_summary(latest):
     calib = latest.get("calibration_number", "--")
     project = latest.get("project_number", "--")
     sample = latest.get("sample_number", "--")
-    ts = (latest.get("gauge_time", "") or latest.get("time", "") + " " +
-          latest.get("gauge_date", "") or latest.get("date", "")).strip()
+    time_ = latest.get("gauge_time", "") or latest.get("time", "")
+    date_ = latest.get("gauge_date", "") or latest.get("date", "")
+    ts = (time_ + " " + date_).strip()
     return (
         '<div class="summary">'
         f'<div class="card highlight"><div class="label">Latest %Asphalt</div><div class="value">{ac}%</div></div>'
