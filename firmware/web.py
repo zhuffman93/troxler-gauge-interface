@@ -178,7 +178,8 @@ def _render_summary(latest):
     calib = latest.get("calibration_number", "--")
     project = latest.get("project_number", "--")
     sample = latest.get("sample_number", "--")
-    ts = (latest.get("time", "") + " " + latest.get("date", "")).strip()
+    ts = (latest.get("gauge_time", "") or latest.get("time", "") + " " +
+          latest.get("gauge_date", "") or latest.get("date", "")).strip()
     return (
         '<div class="summary">'
         f'<div class="card highlight"><div class="label">Latest %Asphalt</div><div class="value">{ac}%</div></div>'
@@ -197,8 +198,11 @@ def _render_table(all_sessions):
     rows = ""
     for s in all_sessions:
         stype = s.get("type", "")
-        date = s.get("date", "") or s.get("print_date", "")
-        time_ = s.get("time", "")
+        date = s.get("gauge_date", "") or s.get("date", "") or s.get("print_date", "")
+        time_ = s.get("gauge_time", "") or s.get("time", "")
+        logged = s.get("logged_date", "")
+        if logged:
+            logged = logged + " " + s.get("logged_time", "") + " UTC"
         calib = s.get("calibration_number", "")
 
         if stype == "result":
@@ -217,11 +221,12 @@ def _render_table(all_sessions):
             counts = ""
             ac = "<td>&mdash;</td>"
 
+        gauge_ts = f"{date} {time_}".strip()
+        logged_line = f'<br><span style="font-size:0.72rem;color:#999">{logged}</span>' if logged else ""
         rows += (
             f'<tr class="{row_class}">'
             f"<td>{badge}</td>"
-            f"<td>{date}</td>"
-            f"<td>{time_}</td>"
+            f"<td>{gauge_ts}{logged_line}</td>"
             f'<td class="calib">{calib}</td>'
             f"<td>{detail}</td>"
             f"<td>{counts}</td>"
@@ -232,7 +237,7 @@ def _render_table(all_sessions):
     return (
         "<table>"
         "<thead><tr>"
-        "<th>Type</th><th>Date</th><th>Time</th>"
+        "<th>Type</th><th>Gauge Date / Time</th>"
         "<th>Calib #</th><th>Details</th><th>Counts</th><th>%Asphalt</th>"
         "</tr></thead>"
         f"<tbody>{rows}</tbody>"
