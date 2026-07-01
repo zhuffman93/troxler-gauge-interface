@@ -28,4 +28,4 @@ bench test plan and findings.
 
 ## License
 
-TBD — intended to be fully open source.
+MIT
