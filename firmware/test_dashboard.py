@@ -137,8 +137,8 @@ DASHBOARD_HTML = """\
   }}
   .card .label {{ font-size: 0.75rem; color: #666; text-transform: uppercase; letter-spacing: 0.05em; }}
   .card .value {{ font-size: 1.6rem; font-weight: 700; color: #1a3a5c; margin-top: 0.2rem; }}
-  .card.highlight {{ border-left-color: #e07b00; }}
-  .card.highlight .value {{ color: #e07b00; }}
+  .card.highlight {{ border-left-color: #1a3a5c; }}
+  .card.highlight .value {{ color: #1a3a5c; }}
 
   .toolbar {{ display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }}
   h2 {{ font-size: 0.9rem; font-weight: 600; color: #444; text-transform: uppercase; letter-spacing: 0.05em; }}
@@ -156,7 +156,7 @@ DASHBOARD_HTML = """\
   tr.row-cal td {{ background: #f0f4f8; }}
   tr.row-cal:hover td {{ background: #e6ecf2; }}
 
-  td.ac {{ font-weight: 700; color: #e07b00; }}
+  td.ac {{ font-weight: 700; color: #1a3a5c; }}
   td.calib {{ font-weight: 600; color: #1a3a5c; }}
 
   .badge {{
@@ -168,7 +168,7 @@ DASHBOARD_HTML = """\
     letter-spacing: 0.04em;
     text-transform: uppercase;
   }}
-  .badge-result {{ background: #e07b00; color: #fff; }}
+  .badge-result {{ background: #1a3a5c; color: #fff; }}
   .badge-cal {{ background: #1a3a5c; color: #fff; }}
 
   .none {{ color: #999; font-style: italic; text-align: center; padding: 2rem; }}
