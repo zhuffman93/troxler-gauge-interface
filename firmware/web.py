@@ -83,7 +83,9 @@ DASHBOARD_HTML = """\
 
   .toolbar { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
   h2 { font-size: 0.9rem; font-weight: 600; color: #444; text-transform: uppercase; letter-spacing: 0.05em; }
-  .export { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; margin-left: auto; }
+  .export { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; }
+  .print-sel-btn { padding: 0.4rem 0.9rem; background: #2a7a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; margin-left: auto; }
+  .print-sel-btn:disabled { background: #b0b0b0; cursor: default; }
 
   table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
   th { background: #1a3a5c; color: #fff; text-align: left; padding: 0.6rem 0.8rem; font-size: 0.8rem; font-weight: 500; }
@@ -165,12 +167,33 @@ DASHBOARD_HTML = """\
 
   <div class="toolbar">
     <h2>Activity log</h2>
+    <button class="print-sel-btn" id="print-sel-btn" disabled onclick="printSelected()">Print Selected</button>
     <a class="export" href="/api/export">Download CSV</a>
   </div>
   {table}
   <p class="refresh">Page auto-refreshes every 30 seconds.</p>
 </div>
 <script>
+function updatePrintBtn(){{
+  var n=document.querySelectorAll('.row-select:checked').length;
+  var btn=document.getElementById('print-sel-btn');
+  btn.disabled=n===0;
+  btn.textContent=n>0?'Print Selected ('+n+')':'Print Selected';
+}}
+function printSelected(){{
+  var ids=Array.from(document.querySelectorAll('.row-select:checked'))
+    .map(function(cb){{return parseInt(cb.dataset.id);}});
+  if(!ids.length) return;
+  if(!confirm('Send '+ids.length+' reading(s) to the network printer?')) return;
+  fetch('/api/print/selected',{{
+    method:'POST',
+    headers:{{'Content-Type':'application/json'}},
+    body:JSON.stringify({{ids:ids}})
+  }}).then(r=>r.json()).then(d=>{{
+    if(d.status==='ok') alert('Sent '+d.printed+' reading(s) to printer.');
+    else alert('Print failed: '+(d.error||'unknown error'));
+  }});
+}}
 function printBlock(id){{
   if(!confirm("Send this reading to the network printer?")) return;
   fetch("/api/print?id="+id)
@@ -244,17 +267,25 @@ def _render_table(all_sessions, available_ids=None):
             )
             counts = s.get("counts", "")
             ac = f'<td class="ac">{s.get("pct_asphalt","")}</td>'
+            if has_raw:
+                chk = f'<input type="checkbox" class="row-select" data-id="{bid}" onchange="updatePrintBtn()">'
+            elif bid is not None:
+                chk = f'<input type="checkbox" disabled title="Raw data no longer stored">'
+            else:
+                chk = ""
         else:
             badge = '<span class="badge badge-cal">Calibration</span>'
             row_class = "row-cal"
             detail = f'Mix ID: {s.get("mix_id","")} &nbsp;|&nbsp; Shift: {s.get("shift","")}'
             counts = ""
             ac = "<td>&mdash;</td>"
+            chk = ""
 
         gauge_ts = f"{date} {time_}".strip()
         logged_line = f'<br><span style="font-size:0.72rem;color:#999">{logged}</span>' if logged else ""
         rows += (
             f'<tr class="{row_class}">'
+            f'<td style="width:1.5rem;text-align:center">{chk}</td>'
             f"<td>{badge}{print_btn}</td>"
             f"<td>{gauge_ts}{logged_line}</td>"
             f'<td class="calib">{calib}</td>'
@@ -267,6 +298,8 @@ def _render_table(all_sessions, available_ids=None):
     return (
         "<table>"
         "<thead><tr>"
+        '<th style="width:1.5rem"><input type="checkbox" id="select-all" title="Select all results" '
+        'onchange="document.querySelectorAll(\'.row-select:not(:disabled)\').forEach(function(c){{c.checked=this.checked;}},this);updatePrintBtn()"></th>'
         "<th>Type</th><th>Gauge Date / Time</th>"
         "<th>Calib #</th><th>Details</th><th>Counts</th><th>%Asphalt</th>"
         "</tr></thead>"
@@ -649,6 +682,30 @@ async def api_print(request):
         return Response('{"error":"not available"}', headers={"Content-Type": "application/json"})
     m.forward_to_printer(raw)
     return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
+
+
+@app.route("/api/print/selected", methods=["POST"])
+async def api_print_selected(request):
+    import main as m
+    ids = (request.json or {}).get("ids", [])
+    if not ids:
+        return Response('{"error":"no ids provided"}', headers={"Content-Type": "application/json"})
+    combined = b""
+    missing = []
+    for bid in ids:
+        raw = m.get_raw_block(int(bid))
+        if raw:
+            combined += raw
+        else:
+            missing.append(bid)
+    if not combined:
+        return Response('{"error":"no raw data available for selected readings"}',
+                        headers={"Content-Type": "application/json"})
+    m.forward_to_printer(combined)
+    result = {"status": "ok", "printed": len(ids) - len(missing)}
+    if missing:
+        result["missing"] = missing
+    return Response(json.dumps(result), headers={"Content-Type": "application/json"})
 
 
 @app.route("/api/log/clear", methods=["POST"])
