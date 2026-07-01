@@ -120,6 +120,9 @@ DASHBOARD_HTML = """\
   .clear-btn { padding: 0.3rem 0.75rem; border: 1.5px solid #c0392b; border-radius: 5px; background: #fff; color: #c0392b; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
   .clear-btn:hover { background: #c0392b; color: #fff; }
 
+  .alert-banner { background: #c0392b; color: #fff; border-radius: 8px; padding: 0.85rem 1.1rem; margin-bottom: 1rem; font-size: 0.88rem; font-weight: 600; display: flex; align-items: center; gap: 0.75rem; }
+  .alert-banner a { color: #ffd5cc; text-decoration: underline; cursor: pointer; }
+
   .print-toggle { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; background: #fff; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #ddd; }
   .print-toggle span { font-size: 0.85rem; color: #333; }
   .toggle-btn { padding: 0.35rem 0.9rem; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
@@ -145,6 +148,8 @@ DASHBOARD_HTML = """\
   <a href="/settings" style="margin-left:auto;color:#9ab8d8;font-size:0.8rem;text-decoration:none;">Settings</a>
 </header>
 <div class="container">
+
+  {alert_banner}
 
   {summary}
 
@@ -232,6 +237,25 @@ def _render_table(all_sessions):
         "</tr></thead>"
         f"<tbody>{rows}</tbody>"
         "</table>"
+    )
+
+
+def _render_alert_banner():
+    import main as m
+    if not m.log_full:
+        return ""
+    return (
+        '<div class="alert-banner">'
+        '&#9888; Storage is full &mdash; readings are no longer being saved to flash.'
+        ' The device is still capturing data this session, but it will be lost on the next power cycle.'
+        ' <a onclick="clearLog()">Clear log now</a> to restore logging.'
+        '</div>'
+        '<script>'
+        'function clearLog(){{'
+        '  if(!confirm("Clear all stored readings from flash?\\nThis cannot be undone.")) return;'
+        '  fetch("/api/log/clear",{{method:"POST"}}).then(()=>location.reload());'
+        '}}'
+        '</script>'
     )
 
 
@@ -342,6 +366,7 @@ async def dashboard(request):
     html = DASHBOARD_HTML.format(
         company="MAR-ZANE INC.",
         gauge_serial_header=serial_header,
+        alert_banner=_render_alert_banner(),
         summary=_render_summary(_latest_result()),
         storage_bar=_render_storage_bar(),
         printer_panel=_render_printer_panel(m.config.get("printer_ip", "not set")),
@@ -566,6 +591,7 @@ async def api_log_clear(request):
     import main as m
     import uos
     _sessions.clear()
+    m.log_full = False
     try:
         uos.remove(m.LOG_FILE)
     except OSError:
