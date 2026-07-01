@@ -703,25 +703,15 @@ EXPORT_HTML = """\
 <meta charset="UTF-8">
 <title>Readings Export</title>
 <style>
-  body {{ font-family: monospace; font-size: 11pt; margin: 1in; color: #000; }}
-  .block {{ white-space: pre; margin-bottom: 2em; page-break-inside: avoid; }}
-  .block + .block {{ border-top: 1px dashed #ccc; padding-top: 1.5em; }}
-  .export-header {{ font-family: sans-serif; font-size: 9pt; color: #666; margin-bottom: 1.5em; border-bottom: 1px solid #ccc; padding-bottom: 0.5em; }}
+  body {{ font-family: monospace; font-size: 11pt; margin: 0.5in; color: #000; }}
+  .block {{ white-space: pre; page-break-inside: avoid; }}
+  .block + .block {{ margin-top: 1.5em; }}
   @media print {{
-    .no-print {{ display: none; }}
-    body {{ margin: 0.5in; }}
-    .block + .block {{ border-top: 1px dashed #aaa; }}
+    body {{ margin: 0.25in; }}
   }}
 </style>
 </head>
 <body>
-<div class="export-header no-print">
-  <strong>{company}</strong> &mdash; Troxler {gauge_model} &mdash; {count} reading(s) &mdash; Exported {exported}<br>
-  <em>Use File &rarr; Print &rarr; Save as PDF to export.</em>
-</div>
-<div class="export-header print-only" style="display:none">
-  {company} &mdash; Troxler {gauge_model} &mdash; {count} reading(s) &mdash; Exported {exported}
-</div>
 {blocks}
 </body>
 </html>
@@ -731,7 +721,6 @@ EXPORT_HTML = """\
 @app.route("/api/export/selected")
 async def api_export_selected(request):
     import main as m
-    import utime
     ids_raw = request.args.get("ids", "")
     try:
         ids = [int(x) for x in ids_raw.split(",") if x.strip()]
@@ -746,15 +735,7 @@ async def api_export_selected(request):
     if not blocks_html:
         return Response("<html><body>No raw data available for selected readings.</body></html>",
                         headers={"Content-Type": "text/html"})
-    t = utime.localtime()
-    exported = "{:02d}/{:02d}/{:02d} {:02d}:{:02d} UTC".format(t[1], t[2], t[0] % 100, t[3], t[4])
-    html = EXPORT_HTML.format(
-        company=m.config.get("company", ""),
-        gauge_model=m.config.get("gauge_model", "3241-C"),
-        count=len(ids),
-        exported=exported,
-        blocks=blocks_html,
-    )
+    html = EXPORT_HTML.format(blocks=blocks_html)
     return Response(html, headers={"Content-Type": "text/html"})
 
 
