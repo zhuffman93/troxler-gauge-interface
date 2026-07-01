@@ -27,7 +27,7 @@ SCAN_FOUND = []
 
 FAKE_SESSIONS = [
     {
-        "type": "result",
+        "type": "result", "block_id": 5,
         "gauge_date": "07/01/26", "gauge_time": "14:32:10",
         "logged_date": "07/01/26", "logged_time": "19:32:15",
         "serial_number": "1132", "calibration_number": "50568/1",
@@ -36,7 +36,7 @@ FAKE_SESSIONS = [
         "weight": "1204.3", "background": "312", "count_time": "60",
     },
     {
-        "type": "result",
+        "type": "result", "block_id": 4,
         "gauge_date": "07/01/26", "gauge_time": "13:55:44",
         "logged_date": "07/01/26", "logged_time": "18:55:49",
         "serial_number": "1132", "calibration_number": "50568/1",
@@ -45,7 +45,7 @@ FAKE_SESSIONS = [
         "weight": "1198.7", "background": "312", "count_time": "60",
     },
     {
-        "type": "calibration",
+        "type": "calibration", "block_id": 3,
         "gauge_date": "07/01/26", "gauge_time": "13:40:00",
         "logged_date": "07/01/26", "logged_time": "18:40:05",
         "serial_number": "1132", "calibration_number": "50568/1",
@@ -54,8 +54,9 @@ FAKE_SESSIONS = [
         "background_count": "312", "offset": "0.00",
         "count_time": "60", "weight": "",
     },
+    # These three are older than 50 readings — raw not available
     {
-        "type": "result",
+        "type": "result", "block_id": 2,
         "gauge_date": "06/30/26", "gauge_time": "10:12:55",
         "logged_date": "06/30/26", "logged_time": "15:13:01",
         "serial_number": "1132", "calibration_number": "50568",
@@ -64,7 +65,7 @@ FAKE_SESSIONS = [
         "weight": "1187.2", "background": "312", "count_time": "60",
     },
     {
-        "type": "result",
+        "type": "result", "block_id": 1,
         "gauge_date": "06/30/26", "gauge_time": "09:48:22",
         "logged_date": "06/30/26", "logged_time": "14:48:28",
         "serial_number": "1132", "calibration_number": "50568",
@@ -73,7 +74,7 @@ FAKE_SESSIONS = [
         "weight": "1183.1", "background": "312", "count_time": "60",
     },
     {
-        "type": "result",
+        "type": "result", "block_id": 0,
         "gauge_date": "06/30/26", "gauge_time": "09:22:08",
         "logged_date": "06/30/26", "logged_time": "14:22:14",
         "serial_number": "1132", "calibration_number": "50568",
@@ -82,6 +83,9 @@ FAKE_SESSIONS = [
         "weight": "1190.0", "background": "312", "count_time": "60",
     },
 ]
+
+# Simulate only the 3 most recent raw blocks being available
+FAKE_AVAILABLE_IDS = {3, 4, 5}
 
 # Fake storage: ~68% used — change to 91 to preview the danger state
 FAKE_STORAGE_PCT = 68
@@ -192,6 +196,10 @@ DASHBOARD_HTML = """\
   .found-btn {{ margin: 0.2rem 0.3rem 0 0; padding: 0.25rem 0.7rem; border: 1.5px solid #1a3a5c; border-radius: 5px; background: #fff; color: #1a3a5c; font-size: 0.8rem; font-weight: 600; cursor: pointer; }}
   .found-btn:hover {{ background: #1a3a5c; color: #fff; }}
 
+  .print-row-btn {{ margin-top: 0.25rem; display: inline-block; padding: 0.15rem 0.5rem; border: 1.5px solid #1a3a5c; border-radius: 4px; background: #fff; color: #1a3a5c; font-size: 0.7rem; font-weight: 600; cursor: pointer; }}
+  .print-row-btn:hover {{ background: #1a3a5c; color: #fff; }}
+  .print-row-btn:disabled {{ border-color: #ccc; color: #ccc; cursor: default; background: #fff; }}
+
   .test-notice {{ background: #fff3cd; border: 1px solid #e0c050; border-radius: 8px; padding: 0.6rem 1rem; margin-bottom: 1rem; font-size: 0.8rem; color: #7a5c00; }}
 </style>
 </head>
@@ -226,6 +234,17 @@ DASHBOARD_HTML = """\
   {table}
   <p class="refresh">Page auto-refreshes every 30 seconds.</p>
 </div>
+<script>
+function printBlock(id){{
+  if(!confirm("Send this reading to the network printer?")) return;
+  fetch("/api/print?id="+id)
+    .then(r=>r.json())
+    .then(d=>{{
+      if(d.status==="ok") alert("Sent to printer (simulated).");
+      else alert("Print failed: "+(d.error||"unknown error"));
+    }});
+}}
+</script>
 </body>
 </html>
 """
@@ -365,7 +384,7 @@ def _render_print_toggle(enabled):
     )
 
 
-def _render_table(sessions):
+def _render_table(sessions, available_ids=None):
     if not sessions:
         return '<p class="none">No activity yet &mdash; trigger a test or calibration print on the gauge.</p>'
     rows = ""
@@ -377,6 +396,22 @@ def _render_table(sessions):
         if logged:
             logged = logged + " " + s.get("logged_time", "") + " UTC"
         calib = s.get("calibration_number", "")
+
+        bid_raw = s.get("block_id", "")
+        try:
+            bid = int(bid_raw)
+            has_raw = available_ids is not None and bid in available_ids
+        except (ValueError, TypeError):
+            bid = None
+            has_raw = False
+
+        if has_raw:
+            print_btn = f'<br><button class="print-row-btn" onclick="printBlock({bid})">Reprint</button>'
+        elif bid is not None:
+            print_btn = '<br><button class="print-row-btn" disabled title="Raw data no longer stored">Reprint</button>'
+        else:
+            print_btn = ""
+
         if stype == "result":
             badge = '<span class="badge badge-result">Result</span>'
             row_class = "row-result"
@@ -393,7 +428,7 @@ def _render_table(sessions):
         logged_line = f'<br><span style="font-size:0.72rem;color:#999">{logged}</span>' if logged else ""
         rows += (
             f'<tr class="{row_class}">'
-            f"<td>{badge}</td><td>{gauge_ts}{logged_line}</td>"
+            f"<td>{badge}{print_btn}</td><td>{gauge_ts}{logged_line}</td>"
             f'<td class="calib">{calib}</td><td>{detail}</td><td>{counts}</td>{ac}'
             "</tr>"
         )
@@ -415,7 +450,7 @@ def build_dashboard():
         storage_bar=_render_storage_bar(),
         printer_panel=_render_printer_panel(PRINTER_IP),
         print_toggle=_render_print_toggle(AUTO_PRINT),
-        table=_render_table(FAKE_SESSIONS),
+        table=_render_table(FAKE_SESSIONS, FAKE_AVAILABLE_IDS),
     )
 
 
@@ -510,6 +545,17 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/autoprint/off":
             AUTO_PRINT = False
             self._send("ok", "text/plain")
+
+        elif path == "/api/print":
+            bid_str = args.get("id", [""])[0]
+            try:
+                bid = int(bid_str)
+                if bid in FAKE_AVAILABLE_IDS:
+                    self._json({"status": "ok"})
+                else:
+                    self._json({"error": "not available"})
+            except ValueError:
+                self._json({"error": "invalid id"})
 
         elif path == "/api/printer/scan":
             SCAN_STATUS = "idle"

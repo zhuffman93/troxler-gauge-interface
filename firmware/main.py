@@ -14,6 +14,11 @@ uart = UART(0, baudrate=1200, tx=Pin(0), rx=Pin(1),
 sessions = []   # parsed measurement results, newest last
 MAX_SESSIONS = 50
 LOG_FILE = "readings.csv"
+RAW_BLOCKS_FILE = "raw_blocks.json"
+MAX_RAW_BLOCKS = 50
+
+_raw_blocks = []   # [{"id": int, "raw_b64": str}, ...] newest last
+_next_block_id = 0
 
 auto_print = config.get("auto_print", True)
 log_full = False   # set True when a flash write fails due to no space
@@ -64,6 +69,8 @@ CSV_FIELDS = [
     # calibration-only fields
     "mix_id", "num_samples", "shift", "calibration_date",
     "background_count", "offset",
+    # raw block reference — kept last for backward compat with old CSV files
+    "block_id",
 ]
 CSV_HEADER = ",".join(CSV_FIELDS)
 
@@ -80,11 +87,11 @@ def _session_to_csv(s):
 
 def _csv_to_session(line):
     parts = line.split(",")
-    if len(parts) != len(CSV_FIELDS):
+    if len(parts) < 3:
         return None
-    s = {"type": "result"}
+    s = {}
     for i, field in enumerate(CSV_FIELDS):
-        s[field] = parts[i]
+        s[field] = parts[i] if i < len(parts) else ""
     return s
 
 
@@ -123,6 +130,50 @@ def append_log(session):
         print("log write error:", e)
         log_full = True
         _blink_warning(times=5, on_ms=60, off_ms=60, pause_ms=0)
+
+
+# ---------------------------------------------------------------------------
+# Raw block storage (rolling 50, for exact reprints)
+# ---------------------------------------------------------------------------
+
+def load_raw_blocks():
+    global _raw_blocks, _next_block_id
+    try:
+        with open(RAW_BLOCKS_FILE, "r") as f:
+            _raw_blocks[:] = json.load(f)
+        if _raw_blocks:
+            _next_block_id = _raw_blocks[-1]["id"] + 1
+        print("loaded", len(_raw_blocks), "raw blocks from flash")
+    except OSError:
+        pass
+
+
+def save_raw_block(block_id, raw_bytes):
+    import ubinascii
+    raw_b64 = ubinascii.b2a_base64(raw_bytes).decode().strip()
+    _raw_blocks.append({"id": block_id, "raw_b64": raw_b64})
+    if len(_raw_blocks) > MAX_RAW_BLOCKS:
+        _raw_blocks.pop(0)
+    try:
+        with open(RAW_BLOCKS_FILE, "w") as f:
+            json.dump(_raw_blocks, f)
+    except OSError as e:
+        print("raw block save error:", e)
+
+
+def get_raw_block(block_id):
+    import ubinascii
+    for b in _raw_blocks:
+        if b["id"] == block_id:
+            return ubinascii.a2b_base64(b["raw_b64"])
+    return None
+
+
+def _alloc_block_id():
+    global _next_block_id
+    bid = _next_block_id
+    _next_block_id += 1
+    return bid
 
 
 # ---------------------------------------------------------------------------
@@ -321,6 +372,9 @@ async def capture_loop():
                         block_raw += raw_line + b"\r\n"
                         parsed = parse_block(block_lines, block_raw, ends_with_dashes=False)
                         parsed["logged_date"], parsed["logged_time"] = _utc_now()
+                        bid = _alloc_block_id()
+                        parsed["block_id"] = bid
+                        save_raw_block(bid, block_raw)
                         sessions.append(parsed)
                         if len(sessions) > MAX_SESSIONS:
                             sessions.pop(0)
@@ -338,6 +392,9 @@ async def capture_loop():
                     block_raw += raw_line + b"\r\n"
                     parsed = parse_block(block_lines, block_raw, ends_with_dashes=True)
                     parsed["logged_date"], parsed["logged_time"] = _utc_now()
+                    bid = _alloc_block_id()
+                    parsed["block_id"] = bid
+                    save_raw_block(bid, block_raw)
                     sessions.append(parsed)
                     if len(sessions) > MAX_SESSIONS:
                         sessions.pop(0)
@@ -360,6 +417,7 @@ async def capture_loop():
 
 async def main():
     load_log()
+    load_raw_blocks()
 
     # Warn physically if storage is critically full
     pct = _storage_pct()

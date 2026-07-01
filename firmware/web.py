@@ -138,6 +138,10 @@ DASHBOARD_HTML = """\
   .scan-results { margin-top: 0.6rem; font-size: 0.82rem; color: #555; }
   .found-btn { margin: 0.2rem 0.3rem 0 0; padding: 0.25rem 0.7rem; border: 1.5px solid #1a3a5c; border-radius: 5px; background: #fff; color: #1a3a5c; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
   .found-btn:hover { background: #1a3a5c; color: #fff; }
+
+  .print-row-btn { margin-top: 0.25rem; display: inline-block; padding: 0.15rem 0.5rem; border: 1.5px solid #1a3a5c; border-radius: 4px; background: #fff; color: #1a3a5c; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
+  .print-row-btn:hover { background: #1a3a5c; color: #fff; }
+  .print-row-btn:disabled { border-color: #ccc; color: #ccc; cursor: default; background: #fff; }
 </style>
 </head>
 <body>
@@ -166,6 +170,17 @@ DASHBOARD_HTML = """\
   {table}
   <p class="refresh">Page auto-refreshes every 30 seconds.</p>
 </div>
+<script>
+function printBlock(id){{
+  if(!confirm("Send this reading to the network printer?")) return;
+  fetch("/api/print?id="+id)
+    .then(r=>r.json())
+    .then(d=>{{
+      if(d.status==="ok") alert("Sent to printer.");
+      else alert("Print failed: "+(d.error||"unknown error"));
+    }});
+}}
+</script>
 </body>
 </html>
 """
@@ -191,7 +206,7 @@ def _render_summary(latest):
     )
 
 
-def _render_table(all_sessions):
+def _render_table(all_sessions, available_ids=None):
     if not all_sessions:
         return '<p class="none">No activity yet &mdash; trigger a test or calibration print on the gauge.</p>'
 
@@ -204,6 +219,21 @@ def _render_table(all_sessions):
         if logged:
             logged = logged + " " + s.get("logged_time", "") + " UTC"
         calib = s.get("calibration_number", "")
+
+        bid_raw = s.get("block_id", "")
+        try:
+            bid = int(bid_raw)
+            has_raw = available_ids is not None and bid in available_ids
+        except (ValueError, TypeError):
+            bid = None
+            has_raw = False
+
+        if has_raw:
+            print_btn = f'<br><button class="print-row-btn" onclick="printBlock({bid})">Reprint</button>'
+        elif bid is not None:
+            print_btn = '<br><button class="print-row-btn" disabled title="Raw data no longer stored">Reprint</button>'
+        else:
+            print_btn = ""
 
         if stype == "result":
             badge = '<span class="badge badge-result">Result</span>'
@@ -225,7 +255,7 @@ def _render_table(all_sessions):
         logged_line = f'<br><span style="font-size:0.72rem;color:#999">{logged}</span>' if logged else ""
         rows += (
             f'<tr class="{row_class}">'
-            f"<td>{badge}</td>"
+            f"<td>{badge}{print_btn}</td>"
             f"<td>{gauge_ts}{logged_line}</td>"
             f'<td class="calib">{calib}</td>'
             f"<td>{detail}</td>"
@@ -376,7 +406,7 @@ async def dashboard(request):
         storage_bar=_render_storage_bar(),
         printer_panel=_render_printer_panel(m.config.get("printer_ip", "not set")),
         print_toggle=_render_print_toggle(m.auto_print),
-        table=_render_table(_all_sessions()),
+        table=_render_table(_all_sessions(), {b["id"] for b in m._raw_blocks}),
     )
     return Response(html, headers={"Content-Type": "text/html"})
 
@@ -591,14 +621,34 @@ async def api_latest(request):
     )
 
 
+@app.route("/api/print")
+async def api_print(request):
+    import main as m
+    try:
+        bid = int(request.args.get("id", ""))
+    except (ValueError, TypeError):
+        return Response('{"error":"invalid id"}', headers={"Content-Type": "application/json"})
+    raw = m.get_raw_block(bid)
+    if raw is None:
+        return Response('{"error":"not available"}', headers={"Content-Type": "application/json"})
+    m.forward_to_printer(raw)
+    return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
+
+
 @app.route("/api/log/clear", methods=["POST"])
 async def api_log_clear(request):
     import main as m
     import uos
     _sessions.clear()
     m.log_full = False
+    m._raw_blocks.clear()
+    m._next_block_id = 0
     try:
         uos.remove(m.LOG_FILE)
+    except OSError:
+        pass
+    try:
+        uos.remove(m.RAW_BLOCKS_FILE)
     except OSError:
         pass
     return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
