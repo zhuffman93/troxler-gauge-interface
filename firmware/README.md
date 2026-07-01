@@ -25,6 +25,20 @@ Copy `microdot.py` to the Pico W alongside the other files.
 3. Copy config.example.json to config.json on the Pico W and fill in your WiFi details
 4. Press the green Run button (or reset the Pico W) — the REPL will print the assigned IP address
 
+## First-time WiFi setup
+
+On first boot (or if WiFi credentials are missing/wrong), the Pico W starts
+a setup access point instead of the normal dashboard:
+
+1. On your phone or laptop, connect to the WiFi network **TroxlerSetup** (no password)
+2. A setup page should open automatically (captive portal)
+3. Enter your WiFi network name, password, and a unique hostname for this unit
+4. Tap Save — the device reboots and joins your network
+5. Reconnect your device to your normal WiFi and open **http://&lt;hostname&gt;.local**
+
+If multiple units are on the same network, give each a unique hostname
+(e.g. troxler-lab1, troxler-plant2) during setup.
+
 ## Accessing the dashboard
 
 Open a browser on any device on the same WiFi network and go to:

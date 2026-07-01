@@ -100,14 +100,19 @@ def append_log(session):
 # WiFi
 # ---------------------------------------------------------------------------
 
-def connect_wifi():
+def try_connect_wifi(timeout_s=20):
+    """Try to connect to WiFi. Returns IP string on success, None on failure."""
+    ssid = config.get("wifi_ssid", "").strip()
+    if not ssid:
+        return None
+
     hostname = config.get("hostname", "troxler")
     network.hostname(hostname)
 
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
 
-    static_ip = config.get("static_ip", "")
+    static_ip = config.get("static_ip", "").strip()
     if static_ip:
         wlan.ifconfig((
             static_ip,
@@ -116,9 +121,15 @@ def connect_wifi():
             config.get("static_dns", "8.8.8.8"),
         ))
 
-    wlan.connect(config["wifi_ssid"], config["wifi_password"])
+    wlan.connect(ssid, config.get("wifi_password", ""))
+
+    import utime
+    deadline = utime.ticks_ms() + timeout_s * 1000
     while not wlan.isconnected():
-        pass
+        if utime.ticks_diff(deadline, utime.ticks_ms()) <= 0:
+            print("WiFi timeout — starting setup portal")
+            return None
+        utime.sleep_ms(200)
 
     ip = wlan.ifconfig()[0]
     print("hostname:", hostname + ".local")
@@ -300,9 +311,15 @@ async def capture_loop():
 # ---------------------------------------------------------------------------
 
 async def main():
-    load_log()   # restore history from flash before starting web server
-    ip = connect_wifi()
-    print("connected:", ip)
+    load_log()
+    ip = try_connect_wifi()
+
+    if ip is None:
+        import captive_portal
+        print("no WiFi config — starting captive portal")
+        await captive_portal.run()
+        return  # machine.reset() called inside portal after save
+
     import web
     web.init(sessions)
     asyncio.create_task(capture_loop())
