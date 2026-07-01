@@ -399,7 +399,7 @@ async def dashboard(request):
     gauge_serial = m.config.get("gauge_serial", "").strip()
     serial_header = ("Gauge S/N: " + gauge_serial) if gauge_serial else ""
     html = DASHBOARD_HTML.format(
-        company="MAR-ZANE INC.",
+        company=m.config.get("company", ""),
         gauge_serial_header=serial_header,
         alert_banner=_render_alert_banner(),
         summary=_render_summary(_latest_result()),
@@ -441,6 +441,15 @@ SETTINGS_HTML = """\
   <a href="/">&#8592; Back to dashboard</a>
 </header>
 <div class="container">
+
+  <div class="card">
+    <h2>Company</h2>
+    <label>Company name</label>
+    <input id="company" value="{{company}}">
+    <p class="hint">Displayed in the dashboard header.</p>
+    <button class="save-btn" onclick="saveSingle('company','company-msg')">Save</button>
+    <p class="msg" id="company-msg">Saved.</p>
+  </div>
 
   <div class="card">
     <h2>Gauge</h2>
@@ -516,6 +525,7 @@ async def settings_page(request):
     import main as m
     c = m.config
     html = SETTINGS_HTML.format(
+        company=c.get("company", ""),
         gauge_serial=c.get("gauge_serial", ""),
         hostname=c.get("hostname", "troxler"),
         static_ip=c.get("static_ip", ""),
@@ -528,7 +538,7 @@ async def settings_page(request):
     return Response(html, headers={"Content-Type": "text/html"})
 
 
-NO_REBOOT_KEYS = {"gauge_serial"}
+NO_REBOOT_KEYS = {"gauge_serial", "company"}
 
 @app.route("/api/settings", methods=["POST"])
 async def save_settings(request):

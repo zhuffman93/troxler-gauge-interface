@@ -88,6 +88,7 @@ FAKE_SESSIONS = [
 FAKE_AVAILABLE_IDS = {3, 4, 5}
 
 # Fake storage: ~68% used — change to 91 to preview the danger state
+COMPANY = "Mar-Zane Inc."
 FAKE_STORAGE_PCT = 68
 FAKE_USED_KB = 870
 FAKE_TOTAL_KB = 1280
@@ -443,7 +444,7 @@ def _render_table(sessions, available_ids=None):
 def build_dashboard():
     latest = next((s for s in FAKE_SESSIONS if s.get("type") == "result"), None)
     return DASHBOARD_HTML.format(
-        company="MAR-ZANE INC.",
+        company=COMPANY,
         gauge_serial_header="Gauge S/N: 1132",
         alert_banner=_render_alert_banner(),
         summary=_render_summary(latest),

@@ -86,6 +86,9 @@ button{{margin-top:1.5rem;width:100%;padding:0.6rem;background:#1a3a5c;color:#ff
 <label>Device hostname</label>
 <input name="hostname" value="troxler" required>
 <p class="hint">Access the dashboard at http://&lt;hostname&gt;.local after setup</p>
+<label>Company name</label>
+<input name="company" placeholder="e.g. Acme Paving Co.">
+<p class="hint">Displayed in the dashboard header</p>
 <label>Gauge serial number</label>
 <input name="gauge_serial" placeholder="e.g. 1132">
 <p class="hint">Found on the label on the back of the gauge control box</p>
@@ -187,6 +190,9 @@ async def _http_task():
                     cfg["wifi_ssid"] = ssid
                     cfg["wifi_password"] = password
                     cfg["hostname"] = hostname
+                    company = form.get("company", "").strip()
+                    if company:
+                        cfg["company"] = company
                     gauge_serial = form.get("gauge_serial", "").strip()
                     if gauge_serial:
                         cfg["gauge_serial"] = gauge_serial
