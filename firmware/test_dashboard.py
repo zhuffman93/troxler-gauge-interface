@@ -145,6 +145,8 @@ DASHBOARD_HTML = """\
   .export {{ padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; }}
   .print-sel-btn {{ padding: 0.4rem 0.9rem; background: #2a7a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; margin-left: auto; }}
   .print-sel-btn:disabled {{ background: #b0b0b0; cursor: default; }}
+  .pdf-sel-btn {{ padding: 0.4rem 0.9rem; background: #7a2a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }}
+  .pdf-sel-btn:disabled {{ background: #b0b0b0; cursor: default; }}
 
   table {{ width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }}
   th {{ background: #1a3a5c; color: #fff; text-align: left; padding: 0.6rem 0.8rem; font-size: 0.8rem; font-weight: 500; }}
@@ -234,6 +236,7 @@ DASHBOARD_HTML = """\
   <div class="toolbar">
     <h2>Activity log</h2>
     <button class="print-sel-btn" id="print-sel-btn" disabled onclick="printSelected()">Print Selected</button>
+    <button class="pdf-sel-btn" id="pdf-sel-btn" disabled onclick="exportPDF()">Save as PDF</button>
     <a class="export" href="/api/export">Download CSV</a>
   </div>
   {table}
@@ -243,8 +246,17 @@ DASHBOARD_HTML = """\
 function updatePrintBtn(){{
   var n=document.querySelectorAll('.row-select:checked').length;
   var btn=document.getElementById('print-sel-btn');
+  var pdf=document.getElementById('pdf-sel-btn');
   btn.disabled=n===0;
+  pdf.disabled=n===0;
   btn.textContent=n>0?'Print Selected ('+n+')':'Print Selected';
+  pdf.textContent=n>0?'Save as PDF ('+n+')':'Save as PDF';
+}}
+function exportPDF(){{
+  var ids=Array.from(document.querySelectorAll('.row-select:checked'))
+    .map(function(cb){{return cb.dataset.id;}}).join(',');
+  if(!ids) return;
+  window.open('/api/export/selected?ids='+ids,'_blank');
 }}
 function printSelected(){{
   var ids=Array.from(document.querySelectorAll('.row-select:checked'))
@@ -582,6 +594,55 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/autoprint/off":
             AUTO_PRINT = False
             self._send("ok", "text/plain")
+
+        elif path == "/api/export/selected":
+            ids_raw = args.get("ids", [""])[0]
+            try:
+                ids = [int(x) for x in ids_raw.split(",") if x.strip()]
+            except ValueError:
+                ids = []
+            from datetime import datetime
+            exported = datetime.utcnow().strftime("%m/%d/%y %H:%M UTC")
+            fake_block_text = (
+                "***************************\r\n"
+                "Serial Number: 1132  {date}\r\n"
+                "PROJECT NUMBER: {proj}\r\n"
+                "Sample # {sample}\r\n"
+                "{time}  {date}\r\n"
+                "Weight: {weight}  Background: 312\r\n"
+                "Calib# {calib}  Count Time: 60\r\n"
+                "Counts: {counts}  %Asphalt: {ac}\r\n"
+                "---------------------------\r\n"
+            )
+            session_map = {{s["block_id"]: s for s in FAKE_SESSIONS if "block_id" in s}}
+            blocks_html = ""
+            for bid in ids:
+                if bid not in FAKE_AVAILABLE_IDS:
+                    continue
+                s = session_map.get(bid, {{}})
+                text = fake_block_text.format(
+                    date=s.get("gauge_date","07/01/26"),
+                    proj=s.get("project_number","195110"),
+                    sample=s.get("sample_number","1"),
+                    time=s.get("gauge_time","09:00:00"),
+                    weight=s.get("weight","1200.0"),
+                    calib=s.get("calibration_number","50568"),
+                    counts=s.get("counts","18000"),
+                    ac=s.get("pct_asphalt","5.5"),
+                ).replace("\r\n", "\n").strip()
+                blocks_html += f'<div class="block">{{text}}</div>\n'
+            html = f"""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Readings Export</title>
+<style>
+body{{font-family:monospace;font-size:11pt;margin:1in;color:#000}}
+.block{{white-space:pre;margin-bottom:2em;page-break-inside:avoid}}
+.block+.block{{border-top:1px dashed #ccc;padding-top:1.5em}}
+.hdr{{font-family:sans-serif;font-size:9pt;color:#666;margin-bottom:1.5em;border-bottom:1px solid #ccc;padding-bottom:0.5em}}
+@media print{{.no-print{{display:none}}body{{margin:0.5in}}}}
+</style></head><body>
+<div class="hdr no-print"><strong>{COMPANY}</strong> &mdash; Troxler {GAUGE_MODEL} &mdash; {{len(ids)}} reading(s) &mdash; Exported {{exported}}<br>
+<em>Use File &rarr; Print &rarr; Save as PDF to export.</em></div>
+{{blocks_html}}</body></html>"""
+            self._send(html)
 
         elif path == "/api/print":
             bid_str = args.get("id", [""])[0]

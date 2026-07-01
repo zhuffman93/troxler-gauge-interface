@@ -86,6 +86,8 @@ DASHBOARD_HTML = """\
   .export { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; }
   .print-sel-btn { padding: 0.4rem 0.9rem; background: #2a7a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; margin-left: auto; }
   .print-sel-btn:disabled { background: #b0b0b0; cursor: default; }
+  .pdf-sel-btn { padding: 0.4rem 0.9rem; background: #7a2a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+  .pdf-sel-btn:disabled { background: #b0b0b0; cursor: default; }
 
   table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
   th { background: #1a3a5c; color: #fff; text-align: left; padding: 0.6rem 0.8rem; font-size: 0.8rem; font-weight: 500; }
@@ -168,6 +170,7 @@ DASHBOARD_HTML = """\
   <div class="toolbar">
     <h2>Activity log</h2>
     <button class="print-sel-btn" id="print-sel-btn" disabled onclick="printSelected()">Print Selected</button>
+    <button class="pdf-sel-btn" id="pdf-sel-btn" disabled onclick="exportPDF()">Save as PDF</button>
     <a class="export" href="/api/export">Download CSV</a>
   </div>
   {table}
@@ -177,8 +180,17 @@ DASHBOARD_HTML = """\
 function updatePrintBtn(){{
   var n=document.querySelectorAll('.row-select:checked').length;
   var btn=document.getElementById('print-sel-btn');
+  var pdf=document.getElementById('pdf-sel-btn');
   btn.disabled=n===0;
+  pdf.disabled=n===0;
   btn.textContent=n>0?'Print Selected ('+n+')':'Print Selected';
+  pdf.textContent=n>0?'Save as PDF ('+n+')':'Save as PDF';
+}}
+function exportPDF(){{
+  var ids=Array.from(document.querySelectorAll('.row-select:checked'))
+    .map(function(cb){{return cb.dataset.id;}}).join(',');
+  if(!ids) return;
+  window.open('/api/export/selected?ids='+ids,'_blank');
 }}
 function printSelected(){{
   var ids=Array.from(document.querySelectorAll('.row-select:checked'))
@@ -682,6 +694,68 @@ async def api_print(request):
         return Response('{"error":"not available"}', headers={"Content-Type": "application/json"})
     m.forward_to_printer(raw)
     return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
+
+
+EXPORT_HTML = """\
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Readings Export</title>
+<style>
+  body {{ font-family: monospace; font-size: 11pt; margin: 1in; color: #000; }}
+  .block {{ white-space: pre; margin-bottom: 2em; page-break-inside: avoid; }}
+  .block + .block {{ border-top: 1px dashed #ccc; padding-top: 1.5em; }}
+  .export-header {{ font-family: sans-serif; font-size: 9pt; color: #666; margin-bottom: 1.5em; border-bottom: 1px solid #ccc; padding-bottom: 0.5em; }}
+  @media print {{
+    .no-print {{ display: none; }}
+    body {{ margin: 0.5in; }}
+    .block + .block {{ border-top: 1px dashed #aaa; }}
+  }}
+</style>
+</head>
+<body>
+<div class="export-header no-print">
+  <strong>{company}</strong> &mdash; Troxler {gauge_model} &mdash; {count} reading(s) &mdash; Exported {exported}<br>
+  <em>Use File &rarr; Print &rarr; Save as PDF to export.</em>
+</div>
+<div class="export-header print-only" style="display:none">
+  {company} &mdash; Troxler {gauge_model} &mdash; {count} reading(s) &mdash; Exported {exported}
+</div>
+{blocks}
+</body>
+</html>
+"""
+
+
+@app.route("/api/export/selected")
+async def api_export_selected(request):
+    import main as m
+    import utime
+    ids_raw = request.args.get("ids", "")
+    try:
+        ids = [int(x) for x in ids_raw.split(",") if x.strip()]
+    except ValueError:
+        ids = []
+    blocks_html = ""
+    for bid in ids:
+        raw = m.get_raw_block(bid)
+        if raw:
+            text = raw.decode("ascii", "replace").replace("\r\n", "\n").replace("\r", "\n").strip()
+            blocks_html += f'<div class="block">{text}</div>\n'
+    if not blocks_html:
+        return Response("<html><body>No raw data available for selected readings.</body></html>",
+                        headers={"Content-Type": "text/html"})
+    t = utime.localtime()
+    exported = "{:02d}/{:02d}/{:02d} {:02d}:{:02d} UTC".format(t[1], t[2], t[0] % 100, t[3], t[4])
+    html = EXPORT_HTML.format(
+        company=m.config.get("company", ""),
+        gauge_model=m.config.get("gauge_model", "3241-C"),
+        count=len(ids),
+        exported=exported,
+        blocks=blocks_html,
+    )
+    return Response(html, headers={"Content-Type": "text/html"})
 
 
 @app.route("/api/print/selected", methods=["POST"])
