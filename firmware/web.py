@@ -114,7 +114,8 @@ DASHBOARD_HTML = """\
 <body>
 <header>
   <h1>Troxler 3241-C &mdash; Asphalt Content Gauge</h1>
-  <span>MAR-ZANE INC.</span>
+  <span>{company}</span>
+  <span style="margin-left:0.5rem;opacity:0.6;font-size:0.8rem;">{gauge_serial_header}</span>
   <a href="/settings" style="margin-left:auto;color:#9ab8d8;font-size:0.8rem;text-decoration:none;">Settings</a>
 </header>
 <div class="container">
@@ -278,7 +279,11 @@ def _render_print_toggle(enabled):
 @app.route("/")
 async def dashboard(request):
     import main as m
+    gauge_serial = m.config.get("gauge_serial", "").strip()
+    serial_header = ("Gauge S/N: " + gauge_serial) if gauge_serial else ""
     html = DASHBOARD_HTML.format(
+        company="MAR-ZANE INC.",
+        gauge_serial_header=serial_header,
         summary=_render_summary(_latest_result()),
         printer_panel=_render_printer_panel(m.config.get("printer_ip", "not set")),
         print_toggle=_render_print_toggle(m.auto_print),
@@ -319,6 +324,15 @@ SETTINGS_HTML = """\
 <div class="container">
 
   <div class="card">
+    <h2>Gauge</h2>
+    <label>Gauge serial number</label>
+    <input id="gauge_serial" value="{{gauge_serial}}">
+    <p class="hint">Displayed in the dashboard header. Found on the label on the back of the gauge.</p>
+    <button class="save-btn" onclick="saveSingle('gauge_serial','gauge-msg')">Save</button>
+    <p class="msg" id="gauge-msg">Saved.</p>
+  </div>
+
+  <div class="card">
     <h2>Network identity</h2>
     <label>Hostname</label>
     <input id="hostname" value="{hostname}">
@@ -347,6 +361,12 @@ SETTINGS_HTML = """\
 
 </div>
 <script>
+function saveSingle(field, msgId){{
+  var data={{}};
+  data[field]=document.getElementById(field).value;
+  fetch("/api/settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(data)}})
+    .then(()=>{{ document.getElementById(msgId).style.display="block"; }});
+}}
 function saveNetwork(){{
   var data={{
     hostname: document.getElementById("hostname").value,
@@ -377,6 +397,7 @@ async def settings_page(request):
     import main as m
     c = m.config
     html = SETTINGS_HTML.format(
+        gauge_serial=c.get("gauge_serial", ""),
         hostname=c.get("hostname", "troxler"),
         static_ip=c.get("static_ip", ""),
         static_subnet=c.get("static_subnet", "255.255.255.0"),
@@ -388,22 +409,28 @@ async def settings_page(request):
     return Response(html, headers={"Content-Type": "text/html"})
 
 
+NO_REBOOT_KEYS = {"gauge_serial"}
+
 @app.route("/api/settings", methods=["POST"])
 async def save_settings(request):
     import main as m
-    import machine
     updates = request.json or {}
+    needs_reboot = False
     for key, val in updates.items():
-        if key in m.config:
+        if key in m.config or key in NO_REBOOT_KEYS:
             m.config[key] = val
+            if key not in NO_REBOOT_KEYS:
+                needs_reboot = True
     try:
         with open("config.json", "w") as f:
             json.dump(m.config, f)
     except OSError as e:
         return Response('{"error":"' + str(e) + '"}',
                         headers={"Content-Type": "application/json"})
-    asyncio.create_task(_reboot_soon())
-    return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
+    if needs_reboot:
+        asyncio.create_task(_reboot_soon())
+    return Response('{"status":"ok","reboot":' + ("true" if needs_reboot else "false") + '}',
+                    headers={"Content-Type": "application/json"})
 
 
 async def _reboot_soon():
