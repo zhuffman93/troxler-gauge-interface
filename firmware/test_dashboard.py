@@ -33,7 +33,7 @@ FAKE_SESSIONS = [
         "serial_number": "1132", "calibration_number": "50568/1",
         "project_number": "195110", "sample_number": "7",
         "counts": "18542", "pct_asphalt": "5.8",
-        "weight": "1204.3", "background": "312", "count_time": "60",
+        "weight": "1204.3", "background": "312", "count_time": "16 minute",
     },
     {
         "type": "result", "block_id": 4,
@@ -42,7 +42,7 @@ FAKE_SESSIONS = [
         "serial_number": "1132", "calibration_number": "50568/1",
         "project_number": "195110", "sample_number": "6",
         "counts": "18489", "pct_asphalt": "5.6",
-        "weight": "1198.7", "background": "312", "count_time": "60",
+        "weight": "1198.7", "background": "312", "count_time": "16 minute",
     },
     {
         "type": "calibration", "block_id": 3,
@@ -52,7 +52,7 @@ FAKE_SESSIONS = [
         "mix_id": "64220", "num_samples": "6",
         "shift": "0.00", "calibration_date": "03/15/26",
         "background_count": "312", "offset": "0.00",
-        "count_time": "60", "weight": "",
+        "count_time": "16 minute", "weight": "",
     },
     # These three are older than 50 readings — raw not available
     {
@@ -62,7 +62,7 @@ FAKE_SESSIONS = [
         "serial_number": "1132", "calibration_number": "50568",
         "project_number": "101440", "sample_number": "3",
         "counts": "17901", "pct_asphalt": "5.4",
-        "weight": "1187.2", "background": "312", "count_time": "60",
+        "weight": "1187.2", "background": "312", "count_time": "16 minute",
     },
     {
         "type": "result", "block_id": 1,
@@ -71,7 +71,7 @@ FAKE_SESSIONS = [
         "serial_number": "1132", "calibration_number": "50568",
         "project_number": "101440", "sample_number": "2",
         "counts": "17834", "pct_asphalt": "5.3",
-        "weight": "1183.1", "background": "312", "count_time": "60",
+        "weight": "1183.1", "background": "312", "count_time": "16 minute",
     },
     {
         "type": "result", "block_id": 0,
@@ -80,7 +80,7 @@ FAKE_SESSIONS = [
         "serial_number": "1132", "calibration_number": "50568",
         "project_number": "101440", "sample_number": "1",
         "counts": "17910", "pct_asphalt": "5.5",
-        "weight": "1190.0", "background": "312", "count_time": "60",
+        "weight": "1190.0", "background": "312", "count_time": "16 minute",
     },
 ]
 
@@ -455,6 +455,7 @@ def _render_table(sessions, available_ids=None):
             badge = '<span class="badge badge-result">Result</span>'
             row_class = "row-result"
             detail = f'Project: {s.get("project_number","")} &nbsp;|&nbsp; Sample: {s.get("sample_number","")}'
+            count_time = s.get("count_time", "")
             counts = s.get("counts", "")
             ac = f'<td class="ac">{s.get("pct_asphalt","")}</td>'
             if has_raw:
@@ -467,6 +468,7 @@ def _render_table(sessions, available_ids=None):
             badge = '<span class="badge badge-cal">Calibration</span>'
             row_class = "row-cal"
             detail = f'Mix ID: {s.get("mix_id","")} &nbsp;|&nbsp; Shift: {s.get("shift","")}'
+            count_time = s.get("count_time", "")
             counts = ""
             ac = "<td>&mdash;</td>"
             chk = ""
@@ -477,7 +479,7 @@ def _render_table(sessions, available_ids=None):
             f'<tr class="{row_class}">'
             f'<td style="width:1.5rem;text-align:center">{chk}</td>'
             f"<td>{badge}{print_btn}</td><td>{gauge_ts}{logged_line}</td>"
-            f'<td class="calib">{calib}</td><td>{detail}</td><td>{counts}</td>{ac}'
+            f'<td class="calib">{calib}</td><td>{detail}</td><td>{count_time}</td><td>{counts}</td>{ac}'
             "</tr>"
         )
     return (
@@ -485,7 +487,7 @@ def _render_table(sessions, available_ids=None):
         '<th style="width:1.5rem"><input type="checkbox" id="select-all" title="Select all results" '
         'onchange="document.querySelectorAll(\'.row-select:not(:disabled)\').forEach(function(c){c.checked=this.checked;},this);updatePrintBtn()"></th>'
         "<th>Type</th><th>Gauge Date / Time</th>"
-        "<th>Calib #</th><th>Details</th><th>Counts</th><th>%Asphalt</th>"
+        "<th>Calib #</th><th>Details</th><th>Count Time</th><th>Counts</th><th>%Asphalt</th>"
         f"</tr></thead><tbody>{rows}</tbody></table>"
     )
 
