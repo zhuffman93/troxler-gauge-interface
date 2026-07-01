@@ -146,7 +146,7 @@ DASHBOARD_HTML = """\
 </head>
 <body>
 <header>
-  <h1>Troxler 3241-C &mdash; Asphalt Content Gauge</h1>
+  <h1>Troxler {gauge_model} &mdash; Asphalt Content Gauge</h1>
   <span>{company}</span>
   <span style="margin-left:0.5rem;opacity:0.6;font-size:0.8rem;">{gauge_serial_header}</span>
   <a href="/settings" style="margin-left:auto;color:#9ab8d8;font-size:0.8rem;text-decoration:none;">Settings</a>
@@ -399,6 +399,7 @@ async def dashboard(request):
     gauge_serial = m.config.get("gauge_serial", "").strip()
     serial_header = ("Gauge S/N: " + gauge_serial) if gauge_serial else ""
     html = DASHBOARD_HTML.format(
+        gauge_model=m.config.get("gauge_model", "3241-C"),
         company=m.config.get("company", ""),
         gauge_serial_header=serial_header,
         alert_banner=_render_alert_banner(),
@@ -453,9 +454,13 @@ SETTINGS_HTML = """\
 
   <div class="card">
     <h2>Gauge</h2>
-    <label>Gauge serial number</label>
+    <label>Gauge model</label>
+    <input id="gauge_model" value="{{gauge_model}}">
+    <button class="save-btn" onclick="saveSingle('gauge_model','gauge-model-msg')">Save</button>
+    <p class="msg" id="gauge-model-msg">Saved.</p>
+    <label style="margin-top:1rem">Gauge serial number</label>
     <input id="gauge_serial" value="{{gauge_serial}}">
-    <p class="hint">Displayed in the dashboard header. Found on the label on the back of the gauge.</p>
+    <p class="hint">Found on the label on the back of the gauge.</p>
     <button class="save-btn" onclick="saveSingle('gauge_serial','gauge-msg')">Save</button>
     <p class="msg" id="gauge-msg">Saved.</p>
   </div>
@@ -526,6 +531,7 @@ async def settings_page(request):
     c = m.config
     html = SETTINGS_HTML.format(
         company=c.get("company", ""),
+        gauge_model=c.get("gauge_model", "3241-C"),
         gauge_serial=c.get("gauge_serial", ""),
         hostname=c.get("hostname", "troxler"),
         static_ip=c.get("static_ip", ""),
@@ -538,7 +544,7 @@ async def settings_page(request):
     return Response(html, headers={"Content-Type": "text/html"})
 
 
-NO_REBOOT_KEYS = {"gauge_serial", "company"}
+NO_REBOOT_KEYS = {"gauge_serial", "company", "gauge_model"}
 
 @app.route("/api/settings", methods=["POST"])
 async def save_settings(request):
