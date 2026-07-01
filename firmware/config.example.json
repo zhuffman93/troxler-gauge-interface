@@ -2,6 +2,7 @@
   "wifi_ssid": "your-network-name",
   "wifi_password": "your-network-password",
   "hostname": "troxler",
+  "gauge_serial": "",
   "static_ip": "",
   "static_subnet": "255.255.255.0",
   "static_gateway": "",
