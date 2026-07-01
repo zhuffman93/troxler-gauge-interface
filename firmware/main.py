@@ -1,6 +1,7 @@
 import json
 import uasyncio as asyncio
 import network
+import uos
 from machine import UART, Pin
 
 with open("config.json") as f:
@@ -15,6 +16,30 @@ MAX_SESSIONS = 50
 LOG_FILE = "readings.csv"
 
 auto_print = config.get("auto_print", True)
+log_full = False   # set True when a flash write fails due to no space
+
+_led = Pin("LED", Pin.OUT)
+
+
+def _storage_pct():
+    try:
+        st = uos.statvfs("/")
+        total = st[0] * st[2]
+        free = st[0] * st[3]
+        return int((total - free) * 100 / total) if total else 0
+    except OSError:
+        return 0
+
+
+def _blink_warning(times=3, on_ms=80, off_ms=80, pause_ms=600):
+    """Blocking LED blink — call once at boot or on write failure."""
+    import utime
+    for _ in range(times):
+        _led.on()
+        utime.sleep_ms(on_ms)
+        _led.off()
+        utime.sleep_ms(off_ms)
+    utime.sleep_ms(pause_ms)
 
 
 def set_auto_print(enabled):
@@ -79,8 +104,8 @@ def load_log():
 
 def append_log(session):
     """Append a single result row to readings.csv on flash."""
+    global log_full
     try:
-        # Write header if file is new
         try:
             f = open(LOG_FILE, "r")
             f.close()
@@ -94,6 +119,8 @@ def append_log(session):
             f.write(_session_to_csv(session) + "\n")
     except OSError as e:
         print("log write error:", e)
+        log_full = True
+        _blink_warning(times=5, on_ms=60, off_ms=60, pause_ms=0)
 
 
 # ---------------------------------------------------------------------------
@@ -312,6 +339,13 @@ async def capture_loop():
 
 async def main():
     load_log()
+
+    # Warn physically if storage is critically full
+    pct = _storage_pct()
+    if pct >= 90:
+        for _ in range(3):
+            _blink_warning(times=3, on_ms=80, off_ms=80, pause_ms=600)
+
     ip = try_connect_wifi()
 
     if ip is None:
