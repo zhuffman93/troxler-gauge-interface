@@ -101,12 +101,29 @@ def append_log(session):
 # ---------------------------------------------------------------------------
 
 def connect_wifi():
+    hostname = config.get("hostname", "troxler")
+    network.hostname(hostname)
+
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
+
+    static_ip = config.get("static_ip", "")
+    if static_ip:
+        wlan.ifconfig((
+            static_ip,
+            config.get("static_subnet", "255.255.255.0"),
+            config.get("static_gateway", ""),
+            config.get("static_dns", "8.8.8.8"),
+        ))
+
     wlan.connect(config["wifi_ssid"], config["wifi_password"])
     while not wlan.isconnected():
         pass
-    return wlan.ifconfig()[0]
+
+    ip = wlan.ifconfig()[0]
+    print("hostname:", hostname + ".local")
+    print("ip:", ip)
+    return ip
 
 
 # ---------------------------------------------------------------------------
