@@ -54,7 +54,9 @@ def set_auto_print(enabled):
 
 # All fields across both block types — empty string for fields that don't apply
 CSV_FIELDS = [
-    "type", "date", "time",
+    "type",
+    "gauge_date", "gauge_time",   # date/time from the gauge printout
+    "logged_date", "logged_time", # UTC wall-clock time the Pico received it
     "serial_number", "calibration_number",
     # result-only fields
     "project_number", "sample_number", "counts", "pct_asphalt",
@@ -161,6 +163,14 @@ def try_connect_wifi(timeout_s=20):
     ip = wlan.ifconfig()[0]
     print("hostname:", hostname + ".local")
     print("ip:", ip)
+
+    try:
+        import ntptime
+        ntptime.settime()
+        print("NTP sync OK")
+    except Exception as e:
+        print("NTP sync failed:", e)
+
     return ip
 
 
@@ -224,8 +234,8 @@ def parse_result(lines):
         if prev_was_sample:
             parts = line.split()
             if len(parts) >= 3:
-                data["time"] = parts[0] + " " + parts[1]
-                data["date"] = parts[2]
+                data["gauge_time"] = parts[0] + " " + parts[1]
+                data["gauge_date"] = parts[2]
             prev_was_sample = False
             continue
 
@@ -246,6 +256,15 @@ def parse_result(lines):
             data["pct_asphalt"] = line.split("%Asphalt:", 1)[1].strip()
 
     return data
+
+
+def _utc_now():
+    import utime
+    t = utime.localtime()
+    return (
+        "{:02d}/{:02d}/{:02d}".format(t[1], t[2], t[0] % 100),
+        "{:02d}:{:02d}:{:02d}".format(t[3], t[4], t[5]),
+    )
 
 
 def parse_block(lines, raw_bytes, ends_with_dashes):
@@ -301,6 +320,7 @@ async def capture_loop():
                     if in_block and block_lines:
                         block_raw += raw_line + b"\r\n"
                         parsed = parse_block(block_lines, block_raw, ends_with_dashes=False)
+                        parsed["logged_date"], parsed["logged_time"] = _utc_now()
                         sessions.append(parsed)
                         if len(sessions) > MAX_SESSIONS:
                             sessions.pop(0)
@@ -317,6 +337,7 @@ async def capture_loop():
                 elif is_dashes and in_block:
                     block_raw += raw_line + b"\r\n"
                     parsed = parse_block(block_lines, block_raw, ends_with_dashes=True)
+                    parsed["logged_date"], parsed["logged_time"] = _utc_now()
                     sessions.append(parsed)
                     if len(sessions) > MAX_SESSIONS:
                         sessions.pop(0)
