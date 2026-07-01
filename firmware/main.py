@@ -14,6 +14,19 @@ sessions = []   # parsed measurement results, newest last
 MAX_SESSIONS = 50
 LOG_FILE = "readings.csv"
 
+auto_print = config.get("auto_print", True)
+
+
+def set_auto_print(enabled):
+    global auto_print
+    auto_print = enabled
+    config["auto_print"] = enabled
+    try:
+        with open("config.json", "w") as f:
+            json.dump(config, f)
+    except OSError as e:
+        print("config save error:", e)
+
 # All fields across both block types — empty string for fields that don't apply
 CSV_FIELDS = [
     "type", "date", "time",
@@ -237,7 +250,8 @@ async def capture_loop():
                         if len(sessions) > MAX_SESSIONS:
                             sessions.pop(0)
                         append_log(parsed)
-                        forward_to_printer(block_raw)
+                        if auto_print:
+                            forward_to_printer(block_raw)
                         block_lines = []
                         block_raw = b""
                         in_block = False
