@@ -94,11 +94,21 @@ DASHBOARD_HTML = """\
   .none { color: #999; font-style: italic; text-align: center; padding: 2rem; }
   .refresh { font-size: 0.75rem; color: #999; margin-top: 1rem; }
 
-  .print-toggle { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1.25rem; background: #fff; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #ddd; }
+  .print-toggle { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; background: #fff; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #ddd; }
   .print-toggle span { font-size: 0.85rem; color: #333; }
   .toggle-btn { padding: 0.35rem 0.9rem; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
   .toggle-on  { background: #2a7a2a; color: #fff; }
   .toggle-off { background: #b0b0b0; color: #fff; }
+
+  .printer-panel { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 1.25rem; }
+  .printer-panel .row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  .printer-panel .current { font-size: 0.85rem; color: #333; }
+  .printer-panel .current strong { color: #1a3a5c; }
+  .scan-btn { padding: 0.35rem 0.9rem; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; background: #1a3a5c; color: #fff; }
+  .scan-btn:disabled { background: #b0b0b0; cursor: default; }
+  .scan-results { margin-top: 0.6rem; font-size: 0.82rem; color: #555; }
+  .found-btn { margin: 0.2rem 0.3rem 0 0; padding: 0.25rem 0.7rem; border: 1.5px solid #1a3a5c; border-radius: 5px; background: #fff; color: #1a3a5c; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+  .found-btn:hover { background: #1a3a5c; color: #fff; }
 </style>
 </head>
 <body>
@@ -109,6 +119,8 @@ DASHBOARD_HTML = """\
 <div class="container">
 
   {summary}
+
+  {printer_panel}
 
   {print_toggle}
 
@@ -193,6 +205,58 @@ def _render_table(all_sessions):
     )
 
 
+def _render_printer_panel(current_ip):
+    return (
+        '<div class="printer-panel">'
+        '<div class="row">'
+        f'<span class="current">Printer: <strong id="printer-ip">{current_ip}</strong></span>'
+        '<button class="scan-btn" id="scan-btn" onclick="startScan()">Scan for printers</button>'
+        '<span id="scan-status" style="font-size:0.8rem;color:#888;"></span>'
+        '</div>'
+        '<div class="scan-results" id="scan-results"></div>'
+        '</div>'
+        '<script>'
+        'var _poll;'
+        'function startScan(){'
+        '  var btn=document.getElementById("scan-btn");'
+        '  btn.disabled=true;'
+        '  document.getElementById("scan-status").textContent="Scanning… (this takes ~30 seconds)";'
+        '  document.getElementById("scan-results").innerHTML="";'
+        '  fetch("/api/printer/scan");'
+        '  _poll=setInterval(pollResults,2000);'
+        '}'
+        'function pollResults(){'
+        '  fetch("/api/printer/results").then(r=>r.json()).then(d=>{'
+        '    var el=document.getElementById("scan-results");'
+        '    var st=document.getElementById("scan-status");'
+        '    if(d.found.length===0&&d.status!=="done"){'
+        '      st.textContent="Scanning… ("+d.scanned+" of 254 checked)";'
+        '    } else if(d.found.length>0){'
+        '      var html=d.found.map(function(ip){'
+        '        return "<button class=\'found-btn\' onclick=\'setIP(\\""+ip+"\\")\'>"+ip+"</button>";'
+        '      }).join("");'
+        '      if(d.status==="done") st.textContent="Scan complete — "+d.found.length+" printer(s) found.";'
+        '      else st.textContent="Found so far:";'
+        '      el.innerHTML=html;'
+        '    } else if(d.status==="done"){'
+        '      st.textContent="Scan complete — no printers found on port 9100.";'
+        '    }'
+        '    if(d.status==="done"||d.status==="idle"){'
+        '      clearInterval(_poll);'
+        '      document.getElementById("scan-btn").disabled=false;'
+        '    }'
+        '  });'
+        '}'
+        'function setIP(ip){'
+        '  fetch("/api/printer/set?ip="+ip).then(()=>{'
+        '    document.getElementById("printer-ip").textContent=ip;'
+        '    document.getElementById("scan-status").textContent="Printer set to "+ip;'
+        '  });'
+        '}'
+        '</script>'
+    )
+
+
 def _render_print_toggle(enabled):
     import main as m
     state = "on" if enabled else "off"
@@ -215,10 +279,43 @@ async def dashboard(request):
     import main as m
     html = DASHBOARD_HTML.format(
         summary=_render_summary(_latest_result()),
+        printer_panel=_render_printer_panel(m.config.get("printer_ip", "not set")),
         print_toggle=_render_print_toggle(m.auto_print),
         table=_render_table(_all_sessions()),
     )
     return Response(html, headers={"Content-Type": "text/html"})
+
+
+@app.route("/api/printer/scan")
+async def printer_scan(request):
+    import printer_scan as ps
+    ps.start_scan()
+    return Response('{"status":"started"}', headers={"Content-Type": "application/json"})
+
+
+@app.route("/api/printer/results")
+async def printer_results(request):
+    import printer_scan as ps
+    data = json.dumps({
+        "status": ps.scan_status,
+        "found": [r["ip"] for r in ps.scan_results],
+        "scanned": len(ps.scan_results),
+    })
+    return Response(data, headers={"Content-Type": "application/json"})
+
+
+@app.route("/api/printer/set")
+async def printer_set(request):
+    import main as m
+    ip = request.args.get("ip", "")
+    if ip:
+        m.config["printer_ip"] = ip
+        try:
+            with open("config.json", "w") as f:
+                json.dump(m.config, f)
+        except OSError:
+            pass
+    return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
 
 
 @app.route("/api/autoprint/on")
