@@ -115,6 +115,7 @@ DASHBOARD_HTML = """\
 <header>
   <h1>Troxler 3241-C &mdash; Asphalt Content Gauge</h1>
   <span>MAR-ZANE INC.</span>
+  <a href="/settings" style="margin-left:auto;color:#9ab8d8;font-size:0.8rem;text-decoration:none;">Settings</a>
 </header>
 <div class="container">
 
@@ -284,6 +285,131 @@ async def dashboard(request):
         table=_render_table(_all_sessions()),
     )
     return Response(html, headers={"Content-Type": "text/html"})
+
+
+SETTINGS_HTML = """\
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings — Troxler 3241-C</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{ font-family: sans-serif; background: #f4f4f4; color: #1a1a1a; }}
+  header {{ background: #1a3a5c; color: #fff; padding: 1rem 1.5rem; display: flex; align-items: baseline; gap: 1rem; }}
+  header h1 {{ font-size: 1.1rem; font-weight: 600; }}
+  header a {{ color: #9ab8d8; font-size: 0.85rem; text-decoration: none; }}
+  .container {{ padding: 1.5rem; max-width: 560px; margin: 0 auto; }}
+  .card {{ background: #fff; border-radius: 8px; padding: 1.25rem; margin-bottom: 1.25rem; border: 1px solid #ddd; }}
+  h2 {{ font-size: 0.85rem; font-weight: 600; color: #1a3a5c; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 1rem; }}
+  label {{ display: block; font-size: 0.8rem; color: #555; margin-bottom: 0.25rem; margin-top: 0.75rem; }}
+  label:first-of-type {{ margin-top: 0; }}
+  input {{ width: 100%; padding: 0.45rem 0.6rem; border: 1px solid #ccc; border-radius: 5px; font-size: 0.9rem; }}
+  .hint {{ font-size: 0.75rem; color: #888; margin-top: 0.2rem; }}
+  .save-btn {{ margin-top: 1rem; padding: 0.5rem 1.2rem; background: #1a3a5c; color: #fff; border: none; border-radius: 5px; font-size: 0.85rem; font-weight: 600; cursor: pointer; }}
+  .msg {{ margin-top: 0.6rem; font-size: 0.82rem; color: #2a7a2a; display: none; }}
+</style>
+</head>
+<body>
+<header>
+  <h1>Settings</h1>
+  <a href="/">&#8592; Back to dashboard</a>
+</header>
+<div class="container">
+
+  <div class="card">
+    <h2>Network identity</h2>
+    <label>Hostname</label>
+    <input id="hostname" value="{hostname}">
+    <p class="hint">Accessible at http://&lt;hostname&gt;.local — use a unique name per unit (e.g. troxler-lab1)</p>
+    <label>Static IP <span style="font-weight:400;color:#aaa">(leave blank for DHCP)</span></label>
+    <input id="static_ip" value="{static_ip}" placeholder="e.g. 192.168.1.100">
+    <label>Subnet mask</label>
+    <input id="static_subnet" value="{static_subnet}">
+    <label>Gateway</label>
+    <input id="static_gateway" value="{static_gateway}" placeholder="e.g. 192.168.1.1">
+    <label>DNS</label>
+    <input id="static_dns" value="{static_dns}">
+    <button class="save-btn" onclick="saveNetwork()">Save &amp; reboot</button>
+    <p class="msg" id="net-msg">Saved — rebooting now. Reconnect at the new address.</p>
+  </div>
+
+  <div class="card">
+    <h2>WiFi</h2>
+    <label>SSID</label>
+    <input id="wifi_ssid" value="{wifi_ssid}">
+    <label>Password</label>
+    <input id="wifi_password" type="password" value="{wifi_password}">
+    <button class="save-btn" onclick="saveWifi()">Save &amp; reboot</button>
+    <p class="msg" id="wifi-msg">Saved — rebooting now.</p>
+  </div>
+
+</div>
+<script>
+function saveNetwork(){{
+  var data={{
+    hostname: document.getElementById("hostname").value,
+    static_ip: document.getElementById("static_ip").value,
+    static_subnet: document.getElementById("static_subnet").value,
+    static_gateway: document.getElementById("static_gateway").value,
+    static_dns: document.getElementById("static_dns").value,
+  }};
+  fetch("/api/settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(data)}})
+    .then(()=>{{ document.getElementById("net-msg").style.display="block"; }});
+}}
+function saveWifi(){{
+  var data={{
+    wifi_ssid: document.getElementById("wifi_ssid").value,
+    wifi_password: document.getElementById("wifi_password").value,
+  }};
+  fetch("/api/settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(data)}})
+    .then(()=>{{ document.getElementById("wifi-msg").style.display="block"; }});
+}}
+</script>
+</body>
+</html>
+"""
+
+
+@app.route("/settings")
+async def settings_page(request):
+    import main as m
+    c = m.config
+    html = SETTINGS_HTML.format(
+        hostname=c.get("hostname", "troxler"),
+        static_ip=c.get("static_ip", ""),
+        static_subnet=c.get("static_subnet", "255.255.255.0"),
+        static_gateway=c.get("static_gateway", ""),
+        static_dns=c.get("static_dns", "8.8.8.8"),
+        wifi_ssid=c.get("wifi_ssid", ""),
+        wifi_password=c.get("wifi_password", ""),
+    )
+    return Response(html, headers={"Content-Type": "text/html"})
+
+
+@app.route("/api/settings", methods=["POST"])
+async def save_settings(request):
+    import main as m
+    import machine
+    updates = request.json or {}
+    for key, val in updates.items():
+        if key in m.config:
+            m.config[key] = val
+    try:
+        with open("config.json", "w") as f:
+            json.dump(m.config, f)
+    except OSError as e:
+        return Response('{"error":"' + str(e) + '"}',
+                        headers={"Content-Type": "application/json"})
+    asyncio.create_task(_reboot_soon())
+    return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
+
+
+async def _reboot_soon():
+    await asyncio.sleep(1)
+    import machine
+    machine.reset()
 
 
 @app.route("/api/printer/scan")
