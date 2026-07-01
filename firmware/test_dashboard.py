@@ -89,6 +89,7 @@ FAKE_AVAILABLE_IDS = {3, 4, 5}
 
 # Fake storage: ~68% used — change to 91 to preview the danger state
 COMPANY = "Mar-Zane Inc."
+GAUGE_MODEL = "3241-C"
 FAKE_STORAGE_PCT = 68
 FAKE_USED_KB = 870
 FAKE_TOTAL_KB = 1280
@@ -206,7 +207,7 @@ DASHBOARD_HTML = """\
 </head>
 <body>
 <header>
-  <h1>Troxler 3241-C &mdash; Asphalt Content Gauge</h1>
+  <h1>Troxler {gauge_model} &mdash; Asphalt Content Gauge</h1>
   <span>{company}</span>
   <span style="margin-left:0.5rem;opacity:0.6;font-size:0.8rem;">{gauge_serial_header}</span>
   <a href="/settings" style="margin-left:auto;color:#9ab8d8;font-size:0.8rem;text-decoration:none;">Settings</a>
@@ -444,6 +445,7 @@ def _render_table(sessions, available_ids=None):
 def build_dashboard():
     latest = next((s for s in FAKE_SESSIONS if s.get("type") == "result"), None)
     return DASHBOARD_HTML.format(
+        gauge_model=GAUGE_MODEL,
         company=COMPANY,
         gauge_serial_header="Gauge S/N: 1132",
         alert_banner=_render_alert_banner(),
