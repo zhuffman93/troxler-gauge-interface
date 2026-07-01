@@ -3,6 +3,7 @@
   "wifi_password": "your-network-password",
   "hostname": "troxler",
   "company": "",
+  "gauge_model": "3241-C",
   "gauge_serial": "",
   "static_ip": "",
   "static_subnet": "255.255.255.0",

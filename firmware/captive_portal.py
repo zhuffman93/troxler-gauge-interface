@@ -89,6 +89,8 @@ button{{margin-top:1.5rem;width:100%;padding:0.6rem;background:#1a3a5c;color:#ff
 <label>Company name</label>
 <input name="company" placeholder="e.g. Acme Paving Co.">
 <p class="hint">Displayed in the dashboard header</p>
+<label>Gauge model</label>
+<input name="gauge_model" placeholder="e.g. 3241-C">
 <label>Gauge serial number</label>
 <input name="gauge_serial" placeholder="e.g. 1132">
 <p class="hint">Found on the label on the back of the gauge control box</p>
@@ -193,6 +195,9 @@ async def _http_task():
                     company = form.get("company", "").strip()
                     if company:
                         cfg["company"] = company
+                    gauge_model = form.get("gauge_model", "").strip()
+                    if gauge_model:
+                        cfg["gauge_model"] = gauge_model
                     gauge_serial = form.get("gauge_serial", "").strip()
                     if gauge_serial:
                         cfg["gauge_serial"] = gauge_serial
