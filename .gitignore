@@ -1,0 +1,5 @@
+firmware/config.json
+*.bak
+__pycache__/
+*-backups/
+fp-info-cache
