@@ -278,6 +278,7 @@ def _render_table(all_sessions, available_ids=None):
                 f'Project: {s.get("project_number","")} &nbsp;|&nbsp; '
                 f'Sample: {s.get("sample_number","")}'
             )
+            count_time = s.get("count_time", "")
             counts = s.get("counts", "")
             ac = f'<td class="ac">{s.get("pct_asphalt","")}</td>'
             if has_raw:
@@ -290,6 +291,7 @@ def _render_table(all_sessions, available_ids=None):
             badge = '<span class="badge badge-cal">Calibration</span>'
             row_class = "row-cal"
             detail = f'Mix ID: {s.get("mix_id","")} &nbsp;|&nbsp; Shift: {s.get("shift","")}'
+            count_time = s.get("count_time", "")
             counts = ""
             ac = "<td>&mdash;</td>"
             chk = ""
@@ -303,6 +305,7 @@ def _render_table(all_sessions, available_ids=None):
             f"<td>{gauge_ts}{logged_line}</td>"
             f'<td class="calib">{calib}</td>'
             f"<td>{detail}</td>"
+            f"<td>{count_time}</td>"
             f"<td>{counts}</td>"
             f"{ac}"
             "</tr>"
@@ -314,7 +317,7 @@ def _render_table(all_sessions, available_ids=None):
         '<th style="width:1.5rem"><input type="checkbox" id="select-all" title="Select all results" '
         'onchange="document.querySelectorAll(\'.row-select:not(:disabled)\').forEach(function(c){{c.checked=this.checked;}},this);updatePrintBtn()"></th>'
         "<th>Type</th><th>Gauge Date / Time</th>"
-        "<th>Calib #</th><th>Details</th><th>Counts</th><th>%Asphalt</th>"
+        "<th>Calib #</th><th>Details</th><th>Count Time</th><th>Counts</th><th>%Asphalt</th>"
         "</tr></thead>"
         f"<tbody>{rows}</tbody>"
         "</table>"
