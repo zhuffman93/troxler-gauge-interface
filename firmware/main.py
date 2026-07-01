@@ -14,10 +14,16 @@ sessions = []   # parsed measurement results, newest last
 MAX_SESSIONS = 50
 LOG_FILE = "readings.csv"
 
+# All fields across both block types — empty string for fields that don't apply
 CSV_FIELDS = [
-    "date", "time", "project_number", "calibration_number",
-    "sample_number", "counts", "pct_asphalt",
-    "weight", "background", "count_time", "serial_number",
+    "type", "date", "time",
+    "serial_number", "calibration_number",
+    # result-only fields
+    "project_number", "sample_number", "counts", "pct_asphalt",
+    "weight", "background", "count_time",
+    # calibration-only fields
+    "mix_id", "num_samples", "shift", "calibration_date",
+    "background_count", "offset",
 ]
 CSV_HEADER = ",".join(CSV_FIELDS)
 
@@ -230,6 +236,7 @@ async def capture_loop():
                         sessions.append(parsed)
                         if len(sessions) > MAX_SESSIONS:
                             sessions.pop(0)
+                        append_log(parsed)
                         forward_to_printer(block_raw)
                         block_lines = []
                         block_raw = b""
@@ -244,7 +251,7 @@ async def capture_loop():
                     sessions.append(parsed)
                     if len(sessions) > MAX_SESSIONS:
                         sessions.pop(0)
-                    append_log(parsed)       # persist to flash
+                    append_log(parsed)
                     forward_to_printer(block_raw)
                     block_lines = []
                     block_raw = b""
