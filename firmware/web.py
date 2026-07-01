@@ -3,7 +3,6 @@ from microdot import Microdot, Response
 
 app = Microdot()
 
-# sessions list is passed in from main.py
 _sessions = None
 
 def init(sessions_ref):
@@ -11,9 +10,16 @@ def init(sessions_ref):
     _sessions = sessions_ref
 
 
-def _result_sessions():
-    """Return only measurement result sessions, newest first."""
-    return [s for s in reversed(_sessions) if s.get("type") == "result"]
+def _all_sessions():
+    """All sessions newest first."""
+    return list(reversed(_sessions))
+
+
+def _latest_result():
+    for s in reversed(_sessions):
+        if s.get("type") == "result":
+            return s
+    return None
 
 
 DASHBOARD_HTML = """\
@@ -39,7 +45,7 @@ DASHBOARD_HTML = """\
   header h1 { font-size: 1.1rem; font-weight: 600; }
   header span { font-size: 0.85rem; opacity: 0.7; }
 
-  .container { padding: 1.5rem; max-width: 900px; margin: 0 auto; }
+  .container { padding: 1.5rem; max-width: 960px; margin: 0 auto; }
 
   .summary {
     display: grid;
@@ -58,32 +64,50 @@ DASHBOARD_HTML = """\
   .card.highlight { border-left-color: #e07b00; }
   .card.highlight .value { color: #e07b00; }
 
-  h2 { font-size: 0.9rem; font-weight: 600; color: #444; margin-bottom: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  .toolbar { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+  h2 { font-size: 0.9rem; font-weight: 600; color: #444; text-transform: uppercase; letter-spacing: 0.05em; }
+  .export { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; margin-left: auto; }
 
   table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
   th { background: #1a3a5c; color: #fff; text-align: left; padding: 0.6rem 0.8rem; font-size: 0.8rem; font-weight: 500; }
-  td { padding: 0.6rem 0.8rem; font-size: 0.85rem; border-bottom: 1px solid #eee; }
+  td { padding: 0.6rem 0.8rem; font-size: 0.85rem; border-bottom: 1px solid #eee; vertical-align: middle; }
   tr:last-child td { border-bottom: none; }
   tr:hover td { background: #f9f9f9; }
+  tr.row-cal td { background: #f0f4f8; }
+  tr.row-cal:hover td { background: #e6ecf2; }
+
   td.ac { font-weight: 700; color: #e07b00; }
   td.calib { font-weight: 600; color: #1a3a5c; }
 
+  .badge {
+    display: inline-block;
+    padding: 0.2rem 0.5rem;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .badge-result { background: #e07b00; color: #fff; }
+  .badge-cal { background: #1a3a5c; color: #fff; }
+
   .none { color: #999; font-style: italic; text-align: center; padding: 2rem; }
   .refresh { font-size: 0.75rem; color: #999; margin-top: 1rem; }
-  .export { display: inline-block; margin-bottom: 0.75rem; padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Troxler 3241-C — Asphalt Content Gauge</h1>
+  <h1>Troxler 3241-C &mdash; Asphalt Content Gauge</h1>
   <span>MAR-ZANE INC.</span>
 </header>
 <div class="container">
 
   {summary}
 
-  <a class="export" href="/api/export">Download CSV</a>
-  <h2>Recent readings</h2>
+  <div class="toolbar">
+    <h2>Activity log</h2>
+    <a class="export" href="/api/export">Download CSV</a>
+  </div>
   {table}
   <p class="refresh">Page auto-refreshes every 30 seconds.</p>
 </div>
@@ -92,47 +116,69 @@ DASHBOARD_HTML = """\
 """
 
 
-def _render_summary(results):
-    if not results:
+def _render_summary(latest):
+    if not latest:
         return ""
-    latest = results[0]
     ac = latest.get("pct_asphalt", "--")
     calib = latest.get("calibration_number", "--")
     project = latest.get("project_number", "--")
     sample = latest.get("sample_number", "--")
-    ts = latest.get("time", "") + " " + latest.get("date", "")
+    ts = (latest.get("time", "") + " " + latest.get("date", "")).strip()
     return (
         '<div class="summary">'
         f'<div class="card highlight"><div class="label">Latest %Asphalt</div><div class="value">{ac}%</div></div>'
         f'<div class="card"><div class="label">Calib #</div><div class="value" style="font-size:1.1rem;padding-top:0.4rem">{calib}</div></div>'
         f'<div class="card"><div class="label">Project #</div><div class="value" style="font-size:1.1rem;padding-top:0.4rem">{project}</div></div>'
         f'<div class="card"><div class="label">Sample #</div><div class="value">{sample}</div></div>'
-        f'<div class="card"><div class="label">Time</div><div class="value" style="font-size:1rem;padding-top:0.4rem">{ts.strip()}</div></div>'
+        f'<div class="card"><div class="label">Time</div><div class="value" style="font-size:1rem;padding-top:0.4rem">{ts}</div></div>'
         '</div>'
     )
 
 
-def _render_table(results):
-    if not results:
-        return '<p class="none">No readings yet — trigger a test on the gauge.</p>'
+def _render_table(all_sessions):
+    if not all_sessions:
+        return '<p class="none">No activity yet &mdash; trigger a test or calibration print on the gauge.</p>'
+
     rows = ""
-    for r in results:
+    for s in all_sessions:
+        stype = s.get("type", "")
+        date = s.get("date", "") or s.get("print_date", "")
+        time_ = s.get("time", "")
+        calib = s.get("calibration_number", "")
+
+        if stype == "result":
+            badge = '<span class="badge badge-result">Result</span>'
+            row_class = "row-result"
+            detail = (
+                f'Project: {s.get("project_number","")} &nbsp;|&nbsp; '
+                f'Sample: {s.get("sample_number","")}'
+            )
+            counts = s.get("counts", "")
+            ac = f'<td class="ac">{s.get("pct_asphalt","")}</td>'
+        else:
+            badge = '<span class="badge badge-cal">Calibration</span>'
+            row_class = "row-cal"
+            detail = f'Mix ID: {s.get("mix_id","")} &nbsp;|&nbsp; Shift: {s.get("shift","")}'
+            counts = ""
+            ac = "<td>&mdash;</td>"
+
         rows += (
-            "<tr>"
-            f'<td>{r.get("date","")}</td>'
-            f'<td>{r.get("time","")}</td>'
-            f'<td>{r.get("project_number","")}</td>'
-            f'<td class="calib">{r.get("calibration_number","")}</td>'
-            f'<td>{r.get("sample_number","")}</td>'
-            f'<td>{r.get("counts","")}</td>'
-            f'<td class="ac">{r.get("pct_asphalt","")}</td>'
+            f'<tr class="{row_class}">'
+            f"<td>{badge}</td>"
+            f"<td>{date}</td>"
+            f"<td>{time_}</td>"
+            f'<td class="calib">{calib}</td>'
+            f"<td>{detail}</td>"
+            f"<td>{counts}</td>"
+            f"{ac}"
             "</tr>"
         )
+
     return (
         "<table>"
         "<thead><tr>"
-        "<th>Date</th><th>Time</th><th>Project #</th>"
-        "<th>Calib #</th><th>Sample #</th><th>Counts</th><th>%Asphalt</th>"
+        "<th>Type</th><th>Date</th><th>Time</th>"
+        "<th>Calib #</th><th>Details</th><th>Counts</th><th>%Asphalt</th>"
         "</tr></thead>"
         f"<tbody>{rows}</tbody>"
         "</table>"
@@ -141,10 +187,9 @@ def _render_table(results):
 
 @app.route("/")
 async def dashboard(request):
-    results = _result_sessions()
     html = DASHBOARD_HTML.format(
-        summary=_render_summary(results),
-        table=_render_table(results),
+        summary=_render_summary(_latest_result()),
+        table=_render_table(_all_sessions()),
     )
     return Response(html, headers={"Content-Type": "text/html"})
 
@@ -152,15 +197,14 @@ async def dashboard(request):
 @app.route("/api/sessions")
 async def api_sessions(request):
     return Response(
-        json.dumps(_result_sessions()),
+        json.dumps(_all_sessions()),
         headers={"Content-Type": "application/json"},
     )
 
 
 @app.route("/api/latest")
 async def api_latest(request):
-    results = _result_sessions()
-    data = results[0] if results else {}
+    data = _latest_result() or {}
     return Response(
         json.dumps(data),
         headers={"Content-Type": "application/json"},
@@ -169,7 +213,6 @@ async def api_latest(request):
 
 @app.route("/api/export")
 async def api_export(request):
-    """Download all readings as a CSV file."""
     from main import CSV_FIELDS, LOG_FILE
     try:
         with open(LOG_FILE, "r") as f:
