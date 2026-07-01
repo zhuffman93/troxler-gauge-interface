@@ -93,6 +93,12 @@ DASHBOARD_HTML = """\
 
   .none { color: #999; font-style: italic; text-align: center; padding: 2rem; }
   .refresh { font-size: 0.75rem; color: #999; margin-top: 1rem; }
+
+  .print-toggle { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1.25rem; background: #fff; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #ddd; }
+  .print-toggle span { font-size: 0.85rem; color: #333; }
+  .toggle-btn { padding: 0.35rem 0.9rem; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+  .toggle-on  { background: #2a7a2a; color: #fff; }
+  .toggle-off { background: #b0b0b0; color: #fff; }
 </style>
 </head>
 <body>
@@ -103,6 +109,8 @@ DASHBOARD_HTML = """\
 <div class="container">
 
   {summary}
+
+  {print_toggle}
 
   <div class="toolbar">
     <h2>Activity log</h2>
@@ -185,13 +193,46 @@ def _render_table(all_sessions):
     )
 
 
+def _render_print_toggle(enabled):
+    import main as m
+    state = "on" if enabled else "off"
+    label = "Auto-print: ON" if enabled else "Auto-print: OFF"
+    btn_class = "toggle-on" if enabled else "toggle-off"
+    action = "/api/autoprint/off" if enabled else "/api/autoprint/on"
+    action_label = "Turn off" if enabled else "Turn on"
+    return (
+        f'<div class="print-toggle">'
+        f'<button class="toggle-btn {btn_class}" '
+        f'onclick="fetch(\'{action}\').then(()=>location.reload())">'
+        f'{action_label}</button>'
+        f'<span>{label} &mdash; gauge output will {"be sent to the network printer" if enabled else "not be forwarded to the printer"}</span>'
+        f'</div>'
+    )
+
+
 @app.route("/")
 async def dashboard(request):
+    import main as m
     html = DASHBOARD_HTML.format(
         summary=_render_summary(_latest_result()),
+        print_toggle=_render_print_toggle(m.auto_print),
         table=_render_table(_all_sessions()),
     )
     return Response(html, headers={"Content-Type": "text/html"})
+
+
+@app.route("/api/autoprint/on")
+async def autoprint_on(request):
+    import main as m
+    m.set_auto_print(True)
+    return Response("ok", headers={"Content-Type": "text/plain"})
+
+
+@app.route("/api/autoprint/off")
+async def autoprint_off(request):
+    import main as m
+    m.set_auto_print(False)
+    return Response("ok", headers={"Content-Type": "text/plain"})
 
 
 @app.route("/api/sessions")
