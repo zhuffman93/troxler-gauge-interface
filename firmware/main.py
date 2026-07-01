@@ -12,7 +12,74 @@ uart = UART(0, baudrate=1200, tx=Pin(0), rx=Pin(1),
 
 sessions = []   # parsed measurement results, newest last
 MAX_SESSIONS = 50
+LOG_FILE = "readings.csv"
 
+CSV_FIELDS = [
+    "date", "time", "project_number", "calibration_number",
+    "sample_number", "counts", "pct_asphalt",
+    "weight", "background", "count_time", "serial_number",
+]
+CSV_HEADER = ",".join(CSV_FIELDS)
+
+
+# ---------------------------------------------------------------------------
+# Flash logging
+# ---------------------------------------------------------------------------
+
+def _session_to_csv(s):
+    def clean(v):
+        return str(s.get(v, "")).replace(",", ";")
+    return ",".join(clean(f) for f in CSV_FIELDS)
+
+
+def _csv_to_session(line):
+    parts = line.split(",")
+    if len(parts) != len(CSV_FIELDS):
+        return None
+    s = {"type": "result"}
+    for i, field in enumerate(CSV_FIELDS):
+        s[field] = parts[i]
+    return s
+
+
+def load_log():
+    """Read readings.csv from flash into the sessions list on boot."""
+    try:
+        with open(LOG_FILE, "r") as f:
+            lines = f.read().splitlines()
+        for line in lines:
+            if line.startswith("date,") or not line.strip():
+                continue  # skip header and blank lines
+            s = _csv_to_session(line)
+            if s:
+                sessions.append(s)
+        print("loaded", len(sessions), "readings from flash")
+    except OSError:
+        pass  # file doesn't exist yet — first boot
+
+
+def append_log(session):
+    """Append a single result row to readings.csv on flash."""
+    try:
+        # Write header if file is new
+        try:
+            f = open(LOG_FILE, "r")
+            f.close()
+            write_header = False
+        except OSError:
+            write_header = True
+
+        with open(LOG_FILE, "a") as f:
+            if write_header:
+                f.write(CSV_HEADER + "\n")
+            f.write(_session_to_csv(session) + "\n")
+    except OSError as e:
+        print("log write error:", e)
+
+
+# ---------------------------------------------------------------------------
+# WiFi
+# ---------------------------------------------------------------------------
 
 def connect_wifi():
     wlan = network.WLAN(network.STA_IF)
@@ -23,8 +90,11 @@ def connect_wifi():
     return wlan.ifconfig()[0]
 
 
+# ---------------------------------------------------------------------------
+# Parsing
+# ---------------------------------------------------------------------------
+
 def _extract(line, key):
-    """Return stripped text after key, or None if key not on this line."""
     if key in line:
         return line.split(key, 1)[1].strip()
     return None
@@ -110,9 +180,13 @@ def parse_block(lines, raw_bytes, ends_with_dashes):
     else:
         result = parse_calibration(lines)
     result["raw"] = "\n".join(lines)
-    result["raw_bytes"] = raw_bytes   # exact bytes from gauge for printing
+    result["raw_bytes"] = raw_bytes
     return result
 
+
+# ---------------------------------------------------------------------------
+# Printer forwarding
+# ---------------------------------------------------------------------------
 
 def forward_to_printer(raw_bytes):
     """Send raw bytes to network printer on port 9100, byte-for-byte."""
@@ -124,13 +198,17 @@ def forward_to_printer(raw_bytes):
         s.send(raw_bytes)
         s.close()
     except OSError:
-        pass  # printer offline — session still stored in memory
+        pass  # printer offline — session still stored in memory and on flash
 
+
+# ---------------------------------------------------------------------------
+# UART capture loop
+# ---------------------------------------------------------------------------
 
 async def capture_loop():
     buf = b""
     block_lines = []
-    block_raw = b""   # exact bytes received for this block, including delimiters
+    block_raw = b""
     in_block = False
 
     while True:
@@ -147,7 +225,6 @@ async def capture_loop():
 
                 if is_stars:
                     if in_block and block_lines:
-                        # closing *** on a calibration block
                         block_raw += raw_line + b"\r\n"
                         parsed = parse_block(block_lines, block_raw, ends_with_dashes=False)
                         sessions.append(parsed)
@@ -158,7 +235,6 @@ async def capture_loop():
                         block_raw = b""
                         in_block = False
                     else:
-                        # opening *** — start new block
                         in_block = True
                         block_raw = raw_line + b"\r\n"
 
@@ -168,6 +244,7 @@ async def capture_loop():
                     sessions.append(parsed)
                     if len(sessions) > MAX_SESSIONS:
                         sessions.pop(0)
+                    append_log(parsed)       # persist to flash
                     forward_to_printer(block_raw)
                     block_lines = []
                     block_raw = b""
@@ -180,7 +257,12 @@ async def capture_loop():
         await asyncio.sleep_ms(50)
 
 
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
 async def main():
+    load_log()   # restore history from flash before starting web server
     ip = connect_wifi()
     print("connected:", ip)
     import web
