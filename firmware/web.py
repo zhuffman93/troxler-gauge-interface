@@ -1,4 +1,5 @@
 import json
+import uos
 from microdot import Microdot, Response
 
 app = Microdot()
@@ -8,6 +9,22 @@ _sessions = None
 def init(sessions_ref):
     global _sessions
     _sessions = sessions_ref
+
+
+def _storage_stats():
+    """Return (used_kb, total_kb, pct_used) for the flash filesystem."""
+    try:
+        st = uos.statvfs("/")
+        block_size = st[0]
+        total_blocks = st[2]
+        free_blocks = st[3]
+        total_kb = (block_size * total_blocks) // 1024
+        free_kb = (block_size * free_blocks) // 1024
+        used_kb = total_kb - free_kb
+        pct = int(used_kb * 100 / total_kb) if total_kb else 0
+        return used_kb, total_kb, pct
+    except OSError:
+        return 0, 0, 0
 
 
 def _all_sessions():
@@ -94,6 +111,15 @@ DASHBOARD_HTML = """\
   .none { color: #999; font-style: italic; text-align: center; padding: 2rem; }
   .refresh { font-size: 0.75rem; color: #999; margin-top: 1rem; }
 
+  .storage-bar-wrap { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+  .storage-label { font-size: 0.8rem; color: #555; white-space: nowrap; }
+  .storage-track { flex: 1; min-width: 120px; height: 8px; background: #e8e8e8; border-radius: 4px; overflow: hidden; }
+  .storage-fill { height: 100%; border-radius: 4px; background: #2a7a2a; transition: width 0.3s; }
+  .storage-fill.warn { background: #e07b00; }
+  .storage-fill.danger { background: #c0392b; }
+  .clear-btn { padding: 0.3rem 0.75rem; border: 1.5px solid #c0392b; border-radius: 5px; background: #fff; color: #c0392b; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .clear-btn:hover { background: #c0392b; color: #fff; }
+
   .print-toggle { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; background: #fff; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #ddd; }
   .print-toggle span { font-size: 0.85rem; color: #333; }
   .toggle-btn { padding: 0.35rem 0.9rem; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
@@ -121,6 +147,8 @@ DASHBOARD_HTML = """\
 <div class="container">
 
   {summary}
+
+  {storage_bar}
 
   {printer_panel}
 
@@ -207,6 +235,36 @@ def _render_table(all_sessions):
     )
 
 
+def _render_storage_bar():
+    used, total, pct = _storage_stats()
+    if total == 0:
+        return ""
+    fill_class = "storage-fill"
+    if pct >= 90:
+        fill_class += " danger"
+    elif pct >= 70:
+        fill_class += " warn"
+    warning = ""
+    if pct >= 90:
+        warning = ' &nbsp;<strong style="color:#c0392b;font-size:0.78rem;">Storage almost full — clear log soon</strong>'
+    elif pct >= 70:
+        warning = ' &nbsp;<span style="color:#e07b00;font-size:0.78rem;">Storage filling up</span>'
+    return (
+        '<div class="storage-bar-wrap">'
+        f'<span class="storage-label">Storage: {used} KB / {total} KB ({pct}%)</span>'
+        f'<div class="storage-track"><div class="{fill_class}" style="width:{pct}%"></div></div>'
+        f'{warning}'
+        '<button class="clear-btn" onclick="clearLog()">Clear log</button>'
+        '</div>'
+        '<script>'
+        'function clearLog(){{'
+        '  if(!confirm("Clear all stored readings from flash?\\nThis cannot be undone.")) return;'
+        '  fetch("/api/log/clear",{method:"POST"}).then(()=>location.reload());'
+        '}}'
+        '</script>'
+    )
+
+
 def _render_printer_panel(current_ip):
     return (
         '<div class="printer-panel">'
@@ -285,6 +343,7 @@ async def dashboard(request):
         company="MAR-ZANE INC.",
         gauge_serial_header=serial_header,
         summary=_render_summary(_latest_result()),
+        storage_bar=_render_storage_bar(),
         printer_panel=_render_printer_panel(m.config.get("printer_ip", "not set")),
         print_toggle=_render_print_toggle(m.auto_print),
         table=_render_table(_all_sessions()),
@@ -500,6 +559,18 @@ async def api_latest(request):
         json.dumps(data),
         headers={"Content-Type": "application/json"},
     )
+
+
+@app.route("/api/log/clear", methods=["POST"])
+async def api_log_clear(request):
+    import main as m
+    import uos
+    _sessions.clear()
+    try:
+        uos.remove(m.LOG_FILE)
+    except OSError:
+        pass
+    return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
 
 
 @app.route("/api/export")
