@@ -601,8 +601,6 @@ class Handler(BaseHTTPRequestHandler):
                 ids = [int(x) for x in ids_raw.split(",") if x.strip()]
             except ValueError:
                 ids = []
-            from datetime import datetime
-            exported = datetime.utcnow().strftime("%m/%d/%y %H:%M UTC")
             fake_block_text = (
                 "***************************\r\n"
                 "Serial Number: 1132  {date}\r\n"
@@ -633,15 +631,12 @@ class Handler(BaseHTTPRequestHandler):
                 blocks_html += f'<div class="block">{{text}}</div>\n'
             html = f"""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Readings Export</title>
 <style>
-body{{font-family:monospace;font-size:11pt;margin:1in;color:#000}}
-.block{{white-space:pre;margin-bottom:2em;page-break-inside:avoid}}
-.block+.block{{border-top:1px dashed #ccc;padding-top:1.5em}}
-.hdr{{font-family:sans-serif;font-size:9pt;color:#666;margin-bottom:1.5em;border-bottom:1px solid #ccc;padding-bottom:0.5em}}
-@media print{{.no-print{{display:none}}body{{margin:0.5in}}}}
+body{{font-family:monospace;font-size:11pt;margin:0.5in;color:#000}}
+.block{{white-space:pre;page-break-inside:avoid}}
+.block+.block{{margin-top:1.5em}}
+@media print{{body{{margin:0.25in}}}}
 </style></head><body>
-<div class="hdr no-print"><strong>{COMPANY}</strong> &mdash; Troxler {GAUGE_MODEL} &mdash; {{len(ids)}} reading(s) &mdash; Exported {{exported}}<br>
-<em>Use File &rarr; Print &rarr; Save as PDF to export.</em></div>
-{{blocks_html}}</body></html>"""
+{blocks_html}</body></html>"""
             self._send(html)
 
         elif path == "/api/print":
