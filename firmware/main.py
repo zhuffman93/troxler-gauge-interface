@@ -1,0 +1,192 @@
+import json
+import uasyncio as asyncio
+import network
+from machine import UART, Pin
+
+with open("config.json") as f:
+    config = json.load(f)
+
+# Confirmed: 1200 baud, 8N1, no flow control (handshake lines looped at DB25)
+uart = UART(0, baudrate=1200, tx=Pin(0), rx=Pin(1),
+            bits=8, parity=None, stop=1)
+
+sessions = []   # parsed measurement results, newest last
+MAX_SESSIONS = 50
+
+
+def connect_wifi():
+    wlan = network.WLAN(network.STA_IF)
+    wlan.active(True)
+    wlan.connect(config["wifi_ssid"], config["wifi_password"])
+    while not wlan.isconnected():
+        pass
+    return wlan.ifconfig()[0]
+
+
+def _extract(line, key):
+    """Return stripped text after key, or None if key not on this line."""
+    if key in line:
+        return line.split(key, 1)[1].strip()
+    return None
+
+
+def parse_calibration(lines):
+    data = {"type": "calibration"}
+    for line in lines:
+        if "Serial Number:" in line:
+            parts = line.split("Serial Number:", 1)[1].split()
+            if parts:
+                data["serial_number"] = parts[0]
+            if len(parts) > 1:
+                data["print_date"] = parts[1]
+        for key, field in [
+            ("Calibration Number:", "calibration_number"),
+            ("Mix ID:", "mix_id"),
+            ("Number of Samples:", "num_samples"),
+            ("Count Time per Sample:", "count_time"),
+            ("Offset:", "offset"),
+            ("Shift:", "shift"),
+            ("Calibration Date:", "calibration_date"),
+            ("Background Count:", "background_count"),
+            ("Weight:", "weight"),
+            ("A1:", "a1"), ("A2:", "a2"), ("A3:", "a3"),
+        ]:
+            v = _extract(line, key)
+            if v is not None:
+                data[field] = v
+    return data
+
+
+def parse_result(lines):
+    data = {"type": "result"}
+    prev_was_sample = False
+    for line in lines:
+        if "Serial Number:" in line:
+            parts = line.split("Serial Number:", 1)[1].split()
+            if parts:
+                data["serial_number"] = parts[0]
+            if len(parts) > 1:
+                data["print_date"] = parts[1]
+
+        v = _extract(line, "PROJECT NUMBER:")
+        if v is not None:
+            data["project_number"] = v
+
+        if "Sample #" in line:
+            data["sample_number"] = line.split("Sample #", 1)[1].strip()
+            prev_was_sample = True
+            continue
+
+        if prev_was_sample:
+            parts = line.split()
+            if len(parts) >= 3:
+                data["time"] = parts[0] + " " + parts[1]
+                data["date"] = parts[2]
+            prev_was_sample = False
+            continue
+
+        if "Weight:" in line and "Background:" in line:
+            data["weight"] = line.split("Weight:", 1)[1].split()[0]
+            data["background"] = line.split("Background:", 1)[1].strip()
+
+        v = _extract(line, "Calib#")
+        if v is not None:
+            data["calibration_number"] = v
+
+        v = _extract(line, "Count Time:")
+        if v is not None:
+            data["count_time"] = v
+
+        if "Counts:" in line and "%Asphalt:" in line:
+            data["counts"] = line.split("Counts:", 1)[1].split()[0]
+            data["pct_asphalt"] = line.split("%Asphalt:", 1)[1].strip()
+
+    return data
+
+
+def parse_block(lines, raw_bytes, ends_with_dashes):
+    if ends_with_dashes:
+        result = parse_result(lines)
+    else:
+        result = parse_calibration(lines)
+    result["raw"] = "\n".join(lines)
+    result["raw_bytes"] = raw_bytes   # exact bytes from gauge for printing
+    return result
+
+
+def forward_to_printer(raw_bytes):
+    """Send raw bytes to network printer on port 9100, byte-for-byte."""
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(3)
+        s.connect((config["printer_ip"], config["printer_port"]))
+        s.send(raw_bytes)
+        s.close()
+    except OSError:
+        pass  # printer offline — session still stored in memory
+
+
+async def capture_loop():
+    buf = b""
+    block_lines = []
+    block_raw = b""   # exact bytes received for this block, including delimiters
+    in_block = False
+
+    while True:
+        if uart.any():
+            chunk = uart.read()
+            buf += chunk
+
+            while b"\r\n" in buf:
+                raw_line, buf = buf.split(b"\r\n", 1)
+                line = raw_line.decode("ascii", errors="replace").strip()
+
+                is_stars  = len(line) > 4 and line.startswith("*") and set(line) <= {"*"}
+                is_dashes = len(line) > 4 and line.startswith("-") and set(line) <= {"-"}
+
+                if is_stars:
+                    if in_block and block_lines:
+                        # closing *** on a calibration block
+                        block_raw += raw_line + b"\r\n"
+                        parsed = parse_block(block_lines, block_raw, ends_with_dashes=False)
+                        sessions.append(parsed)
+                        if len(sessions) > MAX_SESSIONS:
+                            sessions.pop(0)
+                        forward_to_printer(block_raw)
+                        block_lines = []
+                        block_raw = b""
+                        in_block = False
+                    else:
+                        # opening *** — start new block
+                        in_block = True
+                        block_raw = raw_line + b"\r\n"
+
+                elif is_dashes and in_block:
+                    block_raw += raw_line + b"\r\n"
+                    parsed = parse_block(block_lines, block_raw, ends_with_dashes=True)
+                    sessions.append(parsed)
+                    if len(sessions) > MAX_SESSIONS:
+                        sessions.pop(0)
+                    forward_to_printer(block_raw)
+                    block_lines = []
+                    block_raw = b""
+                    in_block = False
+
+                elif in_block:
+                    block_lines.append(line)
+                    block_raw += raw_line + b"\r\n"
+
+        await asyncio.sleep_ms(50)
+
+
+async def main():
+    ip = connect_wifi()
+    print("connected:", ip)
+    import web
+    web.init(sessions)
+    asyncio.create_task(capture_loop())
+    await web.app.start_server(host="0.0.0.0", port=80, debug=False)
+
+
+asyncio.run(main())
