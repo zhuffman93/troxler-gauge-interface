@@ -70,6 +70,7 @@ DASHBOARD_HTML = """\
 
   .none { color: #999; font-style: italic; text-align: center; padding: 2rem; }
   .refresh { font-size: 0.75rem; color: #999; margin-top: 1rem; }
+  .export { display: inline-block; margin-bottom: 0.75rem; padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; }
 </style>
 </head>
 <body>
@@ -81,6 +82,7 @@ DASHBOARD_HTML = """\
 
   {summary}
 
+  <a class="export" href="/api/export">Download CSV</a>
   <h2>Recent readings</h2>
   {table}
   <p class="refresh">Page auto-refreshes every 30 seconds.</p>
@@ -162,4 +164,22 @@ async def api_latest(request):
     return Response(
         json.dumps(data),
         headers={"Content-Type": "application/json"},
+    )
+
+
+@app.route("/api/export")
+async def api_export(request):
+    """Download all readings as a CSV file."""
+    from main import CSV_FIELDS, LOG_FILE
+    try:
+        with open(LOG_FILE, "r") as f:
+            csv_data = f.read()
+    except OSError:
+        csv_data = ",".join(CSV_FIELDS) + "\n"
+    return Response(
+        csv_data,
+        headers={
+            "Content-Type": "text/csv",
+            "Content-Disposition": "attachment; filename=readings.csv",
+        },
     )
