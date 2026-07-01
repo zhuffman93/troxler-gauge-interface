@@ -7,9 +7,18 @@ from machine import UART, Pin
 with open("config.json") as f:
     config = json.load(f)
 
-# Confirmed: 1200 baud, 8N1, no flow control (handshake lines looped at DB25)
-uart = UART(0, baudrate=1200, tx=Pin(0), rx=Pin(1),
+_baud = config.get("uart_baudrate", 1200)
+
+# UART0 — receives serial data from gauge (DB25 input connector)
+uart = UART(0, baudrate=_baud, tx=Pin(0), rx=Pin(1),
             bits=8, parity=None, stop=1)
+
+# UART1 — serial pass-through to dot-matrix printer (DB9 output connector)
+# Bytes are forwarded in real-time as they arrive from the gauge.
+# Handshake lines are looped at the DB9 connector; the printer sees a
+# normal RS-232 connection identical to a direct gauge hookup.
+printer_uart = UART(1, baudrate=_baud, tx=Pin(4), rx=Pin(5),
+                    bits=8, parity=None, stop=1)
 
 sessions = []   # parsed measurement results, newest last
 MAX_SESSIONS = 50
@@ -358,6 +367,7 @@ async def capture_loop():
     while True:
         if uart.any():
             chunk = uart.read()
+            printer_uart.write(chunk)  # real-time pass-through to dot-matrix
             buf += chunk
 
             while b"\r\n" in buf:
