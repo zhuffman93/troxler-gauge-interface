@@ -5,10 +5,12 @@ from microdot import Microdot, Response
 app = Microdot()
 
 _sessions = None
+_main = None
 
-def init(sessions_ref):
-    global _sessions
+def init(sessions_ref, main_module):
+    global _sessions, _main
     _sessions = sessions_ref
+    _main = main_module
 
 
 def _storage_stats():
@@ -150,22 +152,22 @@ DASHBOARD_HTML = """\
 </head>
 <body>
 <header>
-  <h1>Troxler {gauge_model} &mdash; Asphalt Content Gauge</h1>
-  <span>{company}</span>
-  <span style="margin-left:0.5rem;opacity:0.6;font-size:0.8rem;">{gauge_serial_header}</span>
+  <h1>Troxler __GAUGE_MODEL__ &mdash; Asphalt Content Gauge</h1>
+  <span>__COMPANY__</span>
+  <span style="margin-left:0.5rem;opacity:0.6;font-size:0.8rem;">__GAUGE_SERIAL_HEADER__</span>
   <a href="/settings" style="margin-left:auto;color:#9ab8d8;font-size:0.8rem;text-decoration:none;">Settings</a>
 </header>
 <div class="container">
 
-  {alert_banner}
+  __ALERT_BANNER__
 
-  {summary}
+  __SUMMARY__
 
-  {storage_bar}
+  __STORAGE_BAR__
 
-  {printer_panel}
+  __PRINTER_PANEL__
 
-  {print_toggle}
+  __PRINT_TOGGLE__
 
   <div class="toolbar">
     <h2>Activity log</h2>
@@ -173,7 +175,7 @@ DASHBOARD_HTML = """\
     <button class="pdf-sel-btn" id="pdf-sel-btn" disabled onclick="exportPDF()">Save as PDF</button>
     <a class="export" href="/api/export">Download CSV</a>
   </div>
-  {table}
+  __TABLE__
   <p class="refresh">Page auto-refreshes every 30 seconds.</p>
 </div>
 <script>
@@ -325,7 +327,7 @@ def _render_table(all_sessions, available_ids=None):
 
 
 def _render_alert_banner():
-    import main as m
+    m = _main
     if not m.log_full:
         return ""
     return (
@@ -367,7 +369,7 @@ def _render_storage_bar():
         '<script>'
         'function clearLog(){{'
         '  if(!confirm("Clear all stored readings from flash?\\nThis cannot be undone.")) return;'
-        '  fetch("/api/log/clear",{method:"POST"}).then(()=>location.reload());'
+        '  fetch("/api/log/clear",{{method:"POST"}}).then(()=>location.reload());'
         '}}'
         '</script>'
     )
@@ -385,48 +387,48 @@ def _render_printer_panel(current_ip):
         '</div>'
         '<script>'
         'var _poll;'
-        'function startScan(){'
+        'function startScan(){{'
         '  var btn=document.getElementById("scan-btn");'
         '  btn.disabled=true;'
         '  document.getElementById("scan-status").textContent="Scanning… (this takes ~30 seconds)";'
         '  document.getElementById("scan-results").innerHTML="";'
         '  fetch("/api/printer/scan");'
         '  _poll=setInterval(pollResults,2000);'
-        '}'
-        'function pollResults(){'
-        '  fetch("/api/printer/results").then(r=>r.json()).then(d=>{'
+        '}}'
+        'function pollResults(){{'
+        '  fetch("/api/printer/results").then(r=>r.json()).then(d=>{{'
         '    var el=document.getElementById("scan-results");'
         '    var st=document.getElementById("scan-status");'
-        '    if(d.found.length===0&&d.status!=="done"){'
+        '    if(d.found.length===0&&d.status!=="done"){{'
         '      st.textContent="Scanning… ("+d.scanned+" of 254 checked)";'
-        '    } else if(d.found.length>0){'
-        '      var html=d.found.map(function(ip){'
+        '    }} else if(d.found.length>0){{'
+        '      var html=d.found.map(function(ip){{'
         '        return "<button class=\'found-btn\' onclick=\'setIP(\\""+ip+"\\")\'>"+ip+"</button>";'
-        '      }).join("");'
+        '      }}).join("");'
         '      if(d.status==="done") st.textContent="Scan complete — "+d.found.length+" printer(s) found.";'
         '      else st.textContent="Found so far:";'
         '      el.innerHTML=html;'
-        '    } else if(d.status==="done"){'
+        '    }} else if(d.status==="done"){{'
         '      st.textContent="Scan complete — no printers found on port 9100.";'
-        '    }'
-        '    if(d.status==="done"||d.status==="idle"){'
+        '    }}'
+        '    if(d.status==="done"||d.status==="idle"){{'
         '      clearInterval(_poll);'
         '      document.getElementById("scan-btn").disabled=false;'
-        '    }'
-        '  });'
-        '}'
-        'function setIP(ip){'
-        '  fetch("/api/printer/set?ip="+ip).then(()=>{'
+        '    }}'
+        '  }});'
+        '}}'
+        'function setIP(ip){{'
+        '  fetch("/api/printer/set?ip="+ip).then(()=>{{'
         '    document.getElementById("printer-ip").textContent=ip;'
         '    document.getElementById("scan-status").textContent="Printer set to "+ip;'
-        '  });'
-        '}'
+        '  }});'
+        '}}'
         '</script>'
     )
 
 
 def _render_print_toggle(enabled):
-    import main as m
+    m = _main
     state = "on" if enabled else "off"
     label = "Auto-print: ON" if enabled else "Auto-print: OFF"
     btn_class = "toggle-on" if enabled else "toggle-off"
@@ -444,20 +446,25 @@ def _render_print_toggle(enabled):
 
 @app.route("/")
 async def dashboard(request):
-    import main as m
+    import gc
+    m = _main
     gauge_serial = m.config.get("gauge_serial", "").strip()
     serial_header = ("Gauge S/N: " + gauge_serial) if gauge_serial else ""
-    html = DASHBOARD_HTML.format(
-        gauge_model=m.config.get("gauge_model", "3241-C"),
-        company=m.config.get("company", ""),
-        gauge_serial_header=serial_header,
-        alert_banner=_render_alert_banner(),
-        summary=_render_summary(_latest_result()),
-        storage_bar=_render_storage_bar(),
-        printer_panel=_render_printer_panel(m.config.get("printer_ip", "not set")),
-        print_toggle=_render_print_toggle(m.auto_print),
-        table=_render_table(_all_sessions(), {b["id"] for b in m._raw_blocks}),
-    )
+    replacements = [
+        ("__GAUGE_MODEL__", m.config.get("gauge_model", "3241-C")),
+        ("__COMPANY__", m.config.get("company", "")),
+        ("__GAUGE_SERIAL_HEADER__", serial_header),
+        ("__ALERT_BANNER__", _render_alert_banner()),
+        ("__SUMMARY__", _render_summary(_latest_result())),
+        ("__STORAGE_BAR__", _render_storage_bar()),
+        ("__PRINTER_PANEL__", _render_printer_panel(m.config.get("printer_ip", "not set"))),
+        ("__PRINT_TOGGLE__", _render_print_toggle(m.auto_print)),
+        ("__TABLE__", _render_table(_all_sessions(), {b["id"] for b in m._raw_blocks})),
+    ]
+    html = DASHBOARD_HTML
+    for key, val in replacements:
+        html = html.replace(key, val)
+        gc.collect()
     return Response(html, headers={"Content-Type": "text/html"})
 
 
@@ -576,7 +583,7 @@ function saveWifi(){{
 
 @app.route("/settings")
 async def settings_page(request):
-    import main as m
+    m = _main
     c = m.config
     html = SETTINGS_HTML.format(
         company=c.get("company", ""),
@@ -597,7 +604,7 @@ NO_REBOOT_KEYS = {"gauge_serial", "company", "gauge_model"}
 
 @app.route("/api/settings", methods=["POST"])
 async def save_settings(request):
-    import main as m
+    m = _main
     updates = request.json or {}
     needs_reboot = False
     for key, val in updates.items():
@@ -643,7 +650,7 @@ async def printer_results(request):
 
 @app.route("/api/printer/set")
 async def printer_set(request):
-    import main as m
+    m = _main
     ip = request.args.get("ip", "")
     if ip:
         m.config["printer_ip"] = ip
@@ -657,14 +664,14 @@ async def printer_set(request):
 
 @app.route("/api/autoprint/on")
 async def autoprint_on(request):
-    import main as m
+    m = _main
     m.set_auto_print(True)
     return Response("ok", headers={"Content-Type": "text/plain"})
 
 
 @app.route("/api/autoprint/off")
 async def autoprint_off(request):
-    import main as m
+    m = _main
     m.set_auto_print(False)
     return Response("ok", headers={"Content-Type": "text/plain"})
 
@@ -688,7 +695,7 @@ async def api_latest(request):
 
 @app.route("/api/print")
 async def api_print(request):
-    import main as m
+    m = _main
     try:
         bid = int(request.args.get("id", ""))
     except (ValueError, TypeError):
@@ -724,7 +731,7 @@ EXPORT_HTML = """\
 
 @app.route("/api/export/selected")
 async def api_export_selected(request):
-    import main as m
+    m = _main
     ids_raw = request.args.get("ids", "")
     try:
         ids = [int(x) for x in ids_raw.split(",") if x.strip()]
@@ -745,7 +752,7 @@ async def api_export_selected(request):
 
 @app.route("/api/print/selected", methods=["POST"])
 async def api_print_selected(request):
-    import main as m
+    m = _main
     ids = (request.json or {}).get("ids", [])
     if not ids:
         return Response('{"error":"no ids provided"}', headers={"Content-Type": "application/json"})
@@ -769,7 +776,7 @@ async def api_print_selected(request):
 
 @app.route("/api/log/clear", methods=["POST"])
 async def api_log_clear(request):
-    import main as m
+    m = _main
     import uos
     _sessions.clear()
     m.log_full = False
