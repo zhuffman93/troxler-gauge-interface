@@ -171,6 +171,26 @@ async def _http_task():
                 if b"\r\n\r\n" in request:
                     break
 
+            # Read body if Content-Length says there's more
+            if b"\r\n\r\n" in request:
+                header_part, body_so_far = request.split(b"\r\n\r\n", 1)
+                cl = 0
+                for hline in header_part.split(b"\r\n"):
+                    if hline.lower().startswith(b"content-length:"):
+                        try:
+                            cl = int(hline.split(b":", 1)[1].strip())
+                        except Exception:
+                            pass
+                while len(body_so_far) < cl:
+                    try:
+                        chunk = conn.recv(1024)
+                        if chunk:
+                            body_so_far += chunk
+                    except OSError:
+                        pass
+                    await asyncio.sleep_ms(20)
+                request = header_part + b"\r\n\r\n" + body_so_far
+
             text = request.decode("utf-8", "replace")
             first_line = text.split("\r\n")[0]
             method = first_line.split(" ")[0]

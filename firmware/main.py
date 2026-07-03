@@ -443,10 +443,15 @@ async def main():
         await captive_portal.run()
         return  # machine.reset() called inside portal after save
 
+    import utime
+    utime.sleep_ms(1000)
     import web
-    web.init(sessions)
+    import sys
+    import main as _self
+    web.init(sessions, _self)
     asyncio.create_task(capture_loop())
     await web.app.start_server(host="0.0.0.0", port=80, debug=False)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
