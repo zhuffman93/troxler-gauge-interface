@@ -1,5 +1,6 @@
 import json
 import uos
+import uasyncio as asyncio
 from microdot import Microdot, Response
 
 app = Microdot()
