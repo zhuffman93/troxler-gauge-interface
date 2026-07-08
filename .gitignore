@@ -3,3 +3,6 @@ firmware/config.json
 __pycache__/
 *-backups/
 fp-info-cache
+
+# MicroPython runtime UF2 (flashed to the Pico, not part of the repo)
+*.uf2
