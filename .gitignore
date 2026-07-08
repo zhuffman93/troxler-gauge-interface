@@ -6,3 +6,10 @@ fp-info-cache
 
 # MicroPython runtime UF2 (flashed to the Pico, not part of the repo)
 *.uf2
+
+# KiCad lock files, autosave, and local edit history
+*.lck
+*~
+.history/
+*-backups/
+_autosave-*
