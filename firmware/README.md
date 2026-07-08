@@ -2,21 +2,22 @@
 
 MicroPython firmware for the Raspberry Pi Pico W.
 
+Tested against MicroPython **v1.28.0** for the Raspberry Pi Pico W. Flash the
+MicroPython UF2 first (hold BOOTSEL, drag the UF2 onto the RPI-RP2 drive),
+then copy the firmware files below.
+
 ## Files to deploy to the Pico W
 
 Copy all of these to the Pico W's root filesystem (via Thonny or mpremote):
 
 - `main.py` — entry point, UART capture loop + web server startup
 - `web.py` — microdot routes and dashboard HTML
+- `captive_portal.py` — first-boot WiFi setup access point
+- `microdot.py` — web framework (bundled; pinned to microdot v2.0.6)
 - `config.json` — your WiFi credentials and settings (copy from config.example.json)
-- `microdot.py` — web framework (download separately, see below)
 
-## Getting microdot
-
-Download the single-file version from the microdot repo:
-https://raw.githubusercontent.com/miguelgrinberg/microdot/main/src/microdot.py
-
-Copy `microdot.py` to the Pico W alongside the other files.
+`microdot.py` is included in this folder and in the release zip — no separate
+download needed.
 
 ## Deploying with Thonny
 
