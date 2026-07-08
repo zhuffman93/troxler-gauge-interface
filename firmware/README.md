@@ -8,7 +8,7 @@ Copy all of these to the Pico W's root filesystem (via Thonny or mpremote):
 
 - `main.py` — entry point, UART capture loop + web server startup
 - `web.py` — microdot routes and dashboard HTML
-- `config.json` — your WiFi credentials and printer IP (copy from config.example.json)
+- `config.json` — your WiFi credentials and settings (copy from config.example.json)
 - `microdot.py` — web framework (download separately, see below)
 
 ## Getting microdot

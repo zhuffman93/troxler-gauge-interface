@@ -6,7 +6,7 @@ gauge's dot-matrix printer with a small board (Raspberry Pi Pico W) that:
 - reads the gauge's RS-232 serial output
 - parses test readings
 - serves a web dashboard for viewing readings from a browser
-- forwards print jobs to any network printer (raw socket, port 9100)
+- lets you print or save readings as PDF from any browser on the network
 
 ## Status
 

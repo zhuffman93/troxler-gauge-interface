@@ -9,8 +9,5 @@
   "static_subnet": "255.255.255.0",
   "static_gateway": "",
   "static_dns": "8.8.8.8",
-  "uart_baudrate": 1200,
-  "printer_ip": "192.168.1.50",
-  "printer_port": 9100,
-  "auto_print": true
+  "uart_baudrate": 1200
 }
