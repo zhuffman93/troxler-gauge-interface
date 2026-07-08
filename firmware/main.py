@@ -23,13 +23,10 @@ printer_uart = UART(1, baudrate=_baud, tx=Pin(4), rx=Pin(5),
 sessions = []   # parsed measurement results, newest last
 MAX_SESSIONS = 50
 LOG_FILE = "readings.csv"
-RAW_BLOCKS_FILE = "raw_blocks.json"
 MAX_RAW_BLOCKS = 50
 
-_raw_blocks = []   # [{"id": int, "raw_b64": str}, ...] newest last
+_raw_blocks = []   # [{"id": int}, ...] newest last
 _next_block_id = 0
-
-auto_print = config.get("auto_print", True)
 log_full = False   # set True when a flash write fails due to no space
 
 _led = Pin("LED", Pin.OUT)
@@ -55,16 +52,6 @@ def _blink_warning(times=3, on_ms=80, off_ms=80, pause_ms=600):
         utime.sleep_ms(off_ms)
     utime.sleep_ms(pause_ms)
 
-
-def set_auto_print(enabled):
-    global auto_print
-    auto_print = enabled
-    config["auto_print"] = enabled
-    try:
-        with open("config.json", "w") as f:
-            json.dump(config, f)
-    except OSError as e:
-        print("config save error:", e)
 
 # All fields across both block types — empty string for fields that don't apply
 CSV_FIELDS = [
@@ -110,14 +97,14 @@ def load_log():
         with open(LOG_FILE, "r") as f:
             lines = f.read().splitlines()
         for line in lines:
-            if line.startswith("date,") or not line.strip():
+            if line.startswith("type,") or not line.strip():
                 continue  # skip header and blank lines
             s = _csv_to_session(line)
             if s:
                 sessions.append(s)
         print("loaded", len(sessions), "readings from flash")
-    except OSError:
-        pass  # file doesn't exist yet — first boot
+    except Exception:
+        pass  # file missing or corrupted — start fresh
 
 
 def append_log(session):
@@ -145,37 +132,51 @@ def append_log(session):
 # Raw block storage (rolling 50, for exact reprints)
 # ---------------------------------------------------------------------------
 
+def _raw_block_path(block_id):
+    return "raw_{}.bin".format(block_id)
+
+
 def load_raw_blocks():
     global _raw_blocks, _next_block_id
     try:
-        with open(RAW_BLOCKS_FILE, "r") as f:
-            _raw_blocks[:] = json.load(f)
+        files = uos.listdir("/")
+        ids = []
+        for fname in files:
+            if fname.startswith("raw_") and fname.endswith(".bin"):
+                try:
+                    ids.append(int(fname[4:-4]))
+                except ValueError:
+                    pass
+        ids.sort()
+        _raw_blocks[:] = [{"id": bid} for bid in ids]
         if _raw_blocks:
             _next_block_id = _raw_blocks[-1]["id"] + 1
         print("loaded", len(_raw_blocks), "raw blocks from flash")
-    except OSError:
-        pass
+    except Exception as e:
+        print("load_raw_blocks error:", e)
 
 
 def save_raw_block(block_id, raw_bytes):
-    import ubinascii
-    raw_b64 = ubinascii.b2a_base64(raw_bytes).decode().strip()
-    _raw_blocks.append({"id": block_id, "raw_b64": raw_b64})
-    if len(_raw_blocks) > MAX_RAW_BLOCKS:
-        _raw_blocks.pop(0)
     try:
-        with open(RAW_BLOCKS_FILE, "w") as f:
-            json.dump(_raw_blocks, f)
-    except OSError as e:
+        with open(_raw_block_path(block_id), "wb") as f:
+            f.write(raw_bytes)
+        _raw_blocks.append({"id": block_id})
+        if len(_raw_blocks) > MAX_RAW_BLOCKS:
+            old = _raw_blocks.pop(0)
+            try:
+                uos.remove(_raw_block_path(old["id"]))
+            except OSError:
+                pass
+    except Exception as e:
         print("raw block save error:", e)
 
 
 def get_raw_block(block_id):
-    import ubinascii
-    for b in _raw_blocks:
-        if b["id"] == block_id:
-            return ubinascii.a2b_base64(b["raw_b64"])
-    return None
+    try:
+        with open(_raw_block_path(block_id), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
 
 
 def _alloc_block_id():
@@ -338,67 +339,67 @@ def parse_block(lines, raw_bytes, ends_with_dashes):
 
 
 # ---------------------------------------------------------------------------
-# Printer forwarding
-# ---------------------------------------------------------------------------
-
-def forward_to_printer(raw_bytes):
-    """Send raw bytes to network printer on port 9100, byte-for-byte."""
-    import socket
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(3)
-        s.connect((config["printer_ip"], config["printer_port"]))
-        s.send(raw_bytes)
-        s.close()
-    except OSError:
-        pass  # printer offline — session still stored in memory and on flash
-
-
-# ---------------------------------------------------------------------------
 # UART capture loop
 # ---------------------------------------------------------------------------
 
 async def capture_loop():
+    import utime
     buf = b""
     block_lines = []
     block_raw = b""
     in_block = False
+    last_data_ms = 0
+    # Calibrations have no definitive end marker, so flush after this many
+    # milliseconds of serial silence following the last received byte.
+    BLOCK_TIMEOUT_MS = 3000
 
     while True:
+        now = utime.ticks_ms()
+
+        # Timeout flush — calibration blocks have no definitive end marker;
+        # close the block after 3 s of serial silence.
+        if in_block and block_lines and utime.ticks_diff(now, last_data_ms) > BLOCK_TIMEOUT_MS:
+            parsed = parse_block(block_lines, block_raw, ends_with_dashes=False)
+            parsed["logged_date"], parsed["logged_time"] = _utc_now()
+            bid = _alloc_block_id()
+            parsed["block_id"] = bid
+            save_raw_block(bid, block_raw)
+            sessions.append(parsed)
+            if len(sessions) > MAX_SESSIONS:
+                sessions.pop(0)
+            append_log(parsed)
+            block_lines = []
+            block_raw = b""
+            in_block = False
+
         if uart.any():
             chunk = uart.read()
             printer_uart.write(chunk)  # real-time pass-through to dot-matrix
             buf += chunk
+            last_data_ms = utime.ticks_ms()
+            # Normalize CR+LF and bare CR to LF so the parser works
+            # regardless of which line ending the gauge uses.
+            buf = buf.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
 
-            while b"\r\n" in buf:
-                raw_line, buf = buf.split(b"\r\n", 1)
-                line = raw_line.decode("ascii", errors="replace").strip()
+            while b"\n" in buf:
+                raw_line, buf = buf.split(b"\n", 1)
+                line = raw_line.decode("ascii", "replace").strip()
 
                 is_stars  = len(line) > 4 and line.startswith("*") and set(line) <= {"*"}
                 is_dashes = len(line) > 4 and line.startswith("-") and set(line) <= {"-"}
 
                 if is_stars:
-                    if in_block and block_lines:
-                        block_raw += raw_line + b"\r\n"
-                        parsed = parse_block(block_lines, block_raw, ends_with_dashes=False)
-                        parsed["logged_date"], parsed["logged_time"] = _utc_now()
-                        bid = _alloc_block_id()
-                        parsed["block_id"] = bid
-                        save_raw_block(bid, block_raw)
-                        sessions.append(parsed)
-                        if len(sessions) > MAX_SESSIONS:
-                            sessions.pop(0)
-                        append_log(parsed)
-                        if auto_print:
-                            forward_to_printer(block_raw)
-                        block_lines = []
-                        block_raw = b""
-                        in_block = False
-                    else:
+                    if not in_block:
+                        # First star line — start of a new block
                         in_block = True
                         block_raw = raw_line + b"\r\n"
+                    else:
+                        # Additional star line — section separator within the
+                        # same print job; keep accumulating.
+                        block_raw += raw_line + b"\r\n"
 
                 elif is_dashes and in_block:
+                    # Dash line is the definitive result terminator — close now.
                     block_raw += raw_line + b"\r\n"
                     parsed = parse_block(block_lines, block_raw, ends_with_dashes=True)
                     parsed["logged_date"], parsed["logged_time"] = _utc_now()
@@ -409,7 +410,6 @@ async def capture_loop():
                     if len(sessions) > MAX_SESSIONS:
                         sessions.pop(0)
                     append_log(parsed)
-                    forward_to_printer(block_raw)
                     block_lines = []
                     block_raw = b""
                     in_block = False
@@ -426,16 +426,22 @@ async def capture_loop():
 # ---------------------------------------------------------------------------
 
 async def main():
-    load_log()
-    load_raw_blocks()
+    # Import web and re-import this module FIRST. In MicroPython the entry
+    # script runs as __main__ and is not cached in sys.modules as 'main', so
+    # 'import main' re-executes the file and resets all globals to []/0/etc.
+    # By doing the import before load_log/load_raw_blocks, we then populate
+    # state into _self — the namespace that web.py actually holds a reference
+    # to — rather than into __main__ which gets discarded.
+    import web
+    import main as _self
 
     # Warn physically if storage is critically full
-    pct = _storage_pct()
+    pct = _self._storage_pct()
     if pct >= 90:
         for _ in range(3):
-            _blink_warning(times=3, on_ms=80, off_ms=80, pause_ms=600)
+            _self._blink_warning(times=3, on_ms=80, off_ms=80, pause_ms=600)
 
-    ip = try_connect_wifi()
+    ip = _self.try_connect_wifi()
 
     if ip is None:
         import captive_portal
@@ -443,13 +449,13 @@ async def main():
         await captive_portal.run()
         return  # machine.reset() called inside portal after save
 
+    _self.load_log()
+    _self.load_raw_blocks()
+
     import utime
     utime.sleep_ms(1000)
-    import web
-    import sys
-    import main as _self
-    web.init(sessions, _self)
-    asyncio.create_task(capture_loop())
+    web.init(_self.sessions, _self)
+    asyncio.create_task(_self.capture_loop())
     await web.app.start_server(host="0.0.0.0", port=80, debug=False)
 
 
