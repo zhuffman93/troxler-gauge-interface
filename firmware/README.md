@@ -13,7 +13,7 @@ Copy all of these to the Pico W's root filesystem (via Thonny or mpremote):
 - `main.py` — entry point, UART capture loop + web server startup
 - `web.py` — microdot routes and dashboard HTML
 - `captive_portal.py` — first-boot WiFi setup access point
-- `microdot.py` — web framework (bundled; pinned to microdot v2.0.6)
+- `microdot.py` — web framework (bundled; pinned to microdot v2.6.2)
 - `config.json` — your WiFi credentials and settings (copy from config.example.json)
 
 `microdot.py` is included in this folder and in the release zip — no separate
