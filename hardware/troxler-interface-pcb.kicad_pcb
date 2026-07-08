@@ -5861,69 +5861,6 @@
 			)
 		)
 		(zone
-			(layer "Edge.Cuts")
-			(uuid "e1b5ad5b-f7ea-4bc3-9bdf-8e3e27286f83")
-			(name "Board Keep Out USB Cable")
-			(hatch edge 0.5)
-			(connect_pads
-				(clearance 0)
-			)
-			(min_thickness 0.254)
-			(keepout
-				(tracks allowed)
-				(vias allowed)
-				(pads allowed)
-				(copperpour allowed)
-				(footprints allowed)
-			)
-			(placement
-				(enabled no)
-				(sheetname "")
-			)
-			(fill
-				(thermal_gap 0.508)
-				(thermal_bridge_width 0.508)
-				(island_removal_mode 0)
-			)
-			(polygon
-				(pts
-					(xy 83.35 131.82) (xy 83.35 119.42) (xy 103.75 119.42) (xy 103.75 131.82)
-				)
-			)
-		)
-		(zone
-			(layer "Edge.Cuts")
-			(uuid "797f6120-029b-442d-8dc3-4fced3313e50")
-			(name "Board Keep Out Suggestion RF")
-			(hatch edge 0.5)
-			(connect_pads
-				(clearance 0)
-			)
-			(min_thickness 0.254)
-			(keepout
-				(tracks allowed)
-				(vias allowed)
-				(pads allowed)
-				(copperpour allowed)
-				(footprints allowed)
-			)
-			(placement
-				(enabled no)
-				(sheetname "")
-			)
-			(fill
-				(thermal_gap 0.508)
-				(thermal_bridge_width 0.508)
-				(island_removal_mode 0)
-			)
-			(polygon
-				(pts
-					(xy 157 118.52) (xy 157 104.62) (xy 166 104.62) (xy 166 146.62) (xy 157 146.62) (xy 157 132.72)
-					(xy 148 132.72) (xy 148 118.52)
-				)
-			)
-		)
-		(zone
 			(layer "F.CrtYd")
 			(uuid "81870f3c-3e4a-4168-af31-dc1524ef10bf")
 			(name "USB Cable Keep Out")
@@ -6252,4 +6189,15 @@
 		)
 	)
 	(embedded_fonts no)
+	(gr_rect
+		(start 100 90)
+		(end 179 163)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill none)
+		(layer "Edge.Cuts")
+		(uuid "b0a4d000-0000-4000-8000-00000000ed6e")
+	)
 )
