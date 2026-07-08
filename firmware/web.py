@@ -90,7 +90,7 @@ DASHBOARD_HTML = """\
   .export { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; }
   .print-sel-btn { padding: 0.4rem 0.9rem; background: #2a7a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; margin-left: auto; }
   .print-sel-btn:disabled { background: #b0b0b0; cursor: default; }
-  .pdf-sel-btn { padding: 0.4rem 0.9rem; background: #7a2a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+  .pdf-sel-btn { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
   .pdf-sel-btn:disabled { background: #b0b0b0; cursor: default; }
 
   table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
@@ -131,22 +131,6 @@ DASHBOARD_HTML = """\
   .alert-banner { background: #c0392b; color: #fff; border-radius: 8px; padding: 0.85rem 1.1rem; margin-bottom: 1rem; font-size: 0.88rem; font-weight: 600; display: flex; align-items: center; gap: 0.75rem; }
   .alert-banner a { color: #ffd5cc; text-decoration: underline; cursor: pointer; }
 
-  .print-toggle { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; background: #fff; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #ddd; }
-  .print-toggle span { font-size: 0.85rem; color: #333; }
-  .toggle-btn { padding: 0.35rem 0.9rem; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
-  .toggle-on  { background: #2a7a2a; color: #fff; }
-  .toggle-off { background: #b0b0b0; color: #fff; }
-
-  .printer-panel { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 1.25rem; }
-  .printer-panel .row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
-  .printer-panel .current { font-size: 0.85rem; color: #333; }
-  .printer-panel .current strong { color: #1a3a5c; }
-  .scan-btn { padding: 0.35rem 0.9rem; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; background: #1a3a5c; color: #fff; }
-  .scan-btn:disabled { background: #b0b0b0; cursor: default; }
-  .scan-results { margin-top: 0.6rem; font-size: 0.82rem; color: #555; }
-  .found-btn { margin: 0.2rem 0.3rem 0 0; padding: 0.25rem 0.7rem; border: 1.5px solid #1a3a5c; border-radius: 5px; background: #fff; color: #1a3a5c; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
-  .found-btn:hover { background: #1a3a5c; color: #fff; }
-
   .print-row-btn { margin-top: 0.25rem; display: inline-block; padding: 0.15rem 0.5rem; border: 1.5px solid #1a3a5c; border-radius: 4px; background: #fff; color: #1a3a5c; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
   .print-row-btn:hover { background: #1a3a5c; color: #fff; }
   .print-row-btn:disabled { border-color: #ccc; color: #ccc; cursor: default; background: #fff; }
@@ -163,8 +147,6 @@ DASHBOARD_HTML = """\
   <div id="d-alert"></div>
   <div id="d-summary"></div>
   <div id="d-storage"></div>
-  <div id="d-printer"></div>
-  <div id="d-toggle"></div>
   <div class="toolbar">
     <h2>Activity log</h2>
     <button class="print-sel-btn" id="print-sel-btn" disabled onclick="printSelected()">Print Selected</button>
@@ -183,8 +165,6 @@ function loadAll() {
     document.getElementById('d-alert').innerHTML=d.alert;
     document.getElementById('d-summary').innerHTML=d.summary;
     document.getElementById('d-storage').innerHTML=d.storage;
-    document.getElementById('d-printer').innerHTML=d.printer;
-    document.getElementById('d-toggle').innerHTML=d.toggle;
     return fetch('/api/dash/table');
   }).then(function(r){return r.text();}).then(function(html){
     document.getElementById('d-table').innerHTML=html;
@@ -209,61 +189,26 @@ function exportPDF(){
 }
 function printSelected(){
   var ids=Array.from(document.querySelectorAll('.row-select:checked'))
-    .map(function(cb){return parseInt(cb.dataset.id);});
-  if(!ids.length) return;
-  if(!confirm('Send '+ids.length+' reading(s) to the network printer?')) return;
-  fetch('/api/print/selected',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids})})
-    .then(function(r){return r.json();}).then(function(d){
-      if(d.status==='ok') alert('Sent '+d.printed+' reading(s) to printer.');
-      else alert('Print failed: '+(d.error||'unknown error'));
-    });
+    .map(function(cb){return cb.dataset.id;}).join(',');
+  if(!ids) return;
+  _printIds(ids);
 }
 function printBlock(id){
-  if(!confirm("Send this reading to the network printer?")) return;
-  fetch("/api/print?id="+id).then(function(r){return r.json();}).then(function(d){
-    if(d.status==="ok") alert("Sent to printer.");
-    else alert("Print failed: "+(d.error||"unknown error"));
-  });
+  _printIds(String(id));
+}
+function _printIds(ids){
+  var old=document.getElementById('_pf');
+  if(old) old.remove();
+  var f=document.createElement('iframe');
+  f.id='_pf';
+  f.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;border:none;visibility:hidden;';
+  f.src='/api/export/selected?ids='+ids;
+  document.body.appendChild(f);
+  f.onload=function(){f.contentWindow.focus();f.contentWindow.print();};
 }
 function clearLog(){
   if(!confirm("Clear all stored readings from flash?\\nThis cannot be undone.")) return;
   fetch("/api/log/clear",{method:"POST"}).then(function(){loadAll();});
-}
-var _poll;
-function startScan(){
-  var btn=document.getElementById("scan-btn");
-  btn.disabled=true;
-  document.getElementById("scan-status").textContent="Scanning… (this takes ~30 seconds)";
-  document.getElementById("scan-results").innerHTML="";
-  fetch("/api/printer/scan");
-  _poll=setInterval(pollResults,2000);
-}
-function pollResults(){
-  fetch("/api/printer/results").then(function(r){return r.json();}).then(function(d){
-    var el=document.getElementById("scan-results");
-    var st=document.getElementById("scan-status");
-    if(d.found.length===0&&d.status!=="done"){
-      st.textContent="Scanning… ("+d.scanned+" of 254 checked)";
-    } else if(d.found.length>0){
-      var html=d.found.map(function(ip){
-        return "<button class='found-btn' onclick='setIP(this.textContent)'>"+ip+"</button>";
-      }).join("");
-      st.textContent=d.status==="done"?"Scan complete — "+d.found.length+" printer(s) found.":"Found so far:";
-      el.innerHTML=html;
-    } else if(d.status==="done"){
-      st.textContent="Scan complete — no printers found on port 9100.";
-    }
-    if(d.status==="done"||d.status==="idle"){
-      clearInterval(_poll);
-      document.getElementById("scan-btn").disabled=false;
-    }
-  });
-}
-function setIP(ip){
-  fetch("/api/printer/set?ip="+ip).then(function(){
-    document.getElementById("printer-ip").textContent=ip;
-    document.getElementById("scan-status").textContent="Printer set to "+ip;
-  });
 }
 </script>
 </body>
@@ -309,7 +254,8 @@ def _render_table(all_sessions, available_ids=None):
         bid_raw = s.get("block_id", "")
         try:
             bid = int(bid_raw)
-            has_raw = available_ids is not None and bid in available_ids
+            has_raw = (s.get("raw_bytes") is not None) or (
+                available_ids is not None and bid in available_ids)
         except (ValueError, TypeError):
             bid = None
             has_raw = False
@@ -344,7 +290,12 @@ def _render_table(all_sessions, available_ids=None):
             count_time = s.get("count_time", "")
             counts = ""
             ac = "<td>&mdash;</td>"
-            chk = ""
+            if has_raw:
+                chk = f'<input type="checkbox" class="row-select" data-id="{bid}" onchange="updatePrintBtn()">'
+            elif bid is not None:
+                chk = '<input type="checkbox" disabled title="Raw data no longer stored">'
+            else:
+                chk = ""
 
         gauge_ts = f"{date} {time_}".strip()
         logged_line = f'<br><span style="font-size:0.72rem;color:#999">{logged}</span>' if logged else ""
@@ -361,17 +312,15 @@ def _render_table(all_sessions, available_ids=None):
             "</tr>"
         )
 
-    return (
-        "<table>"
-        "<thead><tr>"
+    header = (
+        "<table><thead><tr>"
         '<th style="width:1.5rem"><input type="checkbox" id="select-all" title="Select all results" '
-        'onchange="document.querySelectorAll(\'.row-select:not(:disabled)\').forEach(function(c){c.checked=this.checked;},this);updatePrintBtn()"></th>'
+        'onchange="document.querySelectorAll(\'.row-select:not(:disabled)\').forEach(function(el){el.checked=this.checked;},this);updatePrintBtn()"></th>'
         "<th>Type</th><th>Gauge Date / Time</th>"
         "<th>Calib #</th><th>Details</th><th>Count Time</th><th>Counts</th><th>%Asphalt</th>"
-        "</tr></thead>"
-        f"<tbody>{rows}</tbody>"
-        "</table>"
+        "</tr></thead><tbody>"
     )
+    return header + rows + "</tbody></table>"
 
 
 def _render_alert_banner():
@@ -411,34 +360,6 @@ def _render_storage_bar():
     )
 
 
-def _render_printer_panel(current_ip):
-    return (
-        '<div class="printer-panel">'
-        '<div class="row">'
-        f'<span class="current">Printer: <strong id="printer-ip">{current_ip}</strong></span>'
-        '<button class="scan-btn" id="scan-btn" onclick="startScan()">Scan for printers</button>'
-        '<span id="scan-status" style="font-size:0.8rem;color:#888;"></span>'
-        '</div>'
-        '<div class="scan-results" id="scan-results"></div>'
-        '</div>'
-    )
-
-
-def _render_print_toggle(enabled):
-    btn_class = "toggle-on" if enabled else "toggle-off"
-    action = "/api/autoprint/off" if enabled else "/api/autoprint/on"
-    action_label = "Turn off" if enabled else "Turn on"
-    label = "Auto-print: ON" if enabled else "Auto-print: OFF"
-    fwd = "be sent to the network printer" if enabled else "not be forwarded to the printer"
-    return (
-        f'<div class="print-toggle">'
-        f'<button class="toggle-btn {btn_class}" '
-        f"onclick=\"fetch('{action}').then(function(){{loadAll();}})\">  "
-        f'{action_label}</button>'
-        f'<span>{label} &mdash; gauge output will {fwd}</span>'
-        f'</div>'
-    )
-
 
 @app.route("/")
 async def dashboard(request):
@@ -477,20 +398,6 @@ async def dash_storage(request):
     return Response(_render_storage_bar(), headers={"Content-Type": "text/html"})
 
 
-@app.route("/api/dash/printer")
-async def dash_printer(request):
-    m = _main
-    return Response(
-        _render_printer_panel(m.config.get("printer_ip", "not set")),
-        headers={"Content-Type": "text/html"},
-    )
-
-
-@app.route("/api/dash/toggle")
-async def dash_toggle(request):
-    m = _main
-    return Response(_render_print_toggle(m.auto_print), headers={"Content-Type": "text/html"})
-
 
 @app.route("/api/dash/main")
 async def dash_main(request):
@@ -508,10 +415,6 @@ async def dash_main(request):
     parts.append('"summary":' + json.dumps(_render_summary(_latest_result()) or ""))
     gc.collect()
     parts.append('"storage":' + json.dumps(_render_storage_bar()))
-    gc.collect()
-    parts.append('"printer":' + json.dumps(_render_printer_panel(m.config.get("printer_ip", "not set"))))
-    gc.collect()
-    parts.append('"toggle":' + json.dumps(_render_print_toggle(m.auto_print)))
     gc.collect()
     return Response("{" + ",".join(parts) + "}", headers={"Content-Type": "application/json"})
 
@@ -611,17 +514,6 @@ SETTINGS_HTML = """\
     <p class="msg" id="wifi-msg">Saved &mdash; rebooting now.</p>
   </div>
 
-  <div class="card">
-    <h2>Printer</h2>
-    <label>Printer IP address</label>
-    <input id="printer_ip" value="{printer_ip}" placeholder="e.g. 192.168.1.50">
-    <label>Printer port</label>
-    <input id="printer_port" value="{printer_port}" placeholder="9100">
-    <p class="hint">Set manually or use the printer scan on the dashboard.</p>
-    <button class="save-btn" onclick="savePrinter()">Save</button>
-    <p class="msg" id="printer-msg">Saved.</p>
-  </div>
-
 </div>
 <script>
 function saveSingle(field, msgId){{
@@ -649,14 +541,6 @@ function saveWifi(){{
   fetch("/api/settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(data)}})
     .then(function(){{ document.getElementById("wifi-msg").style.display="block"; }});
 }}
-function savePrinter(){{
-  var data={{
-    printer_ip: document.getElementById("printer_ip").value,
-    printer_port: document.getElementById("printer_port").value,
-  }};
-  fetch("/api/settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(data)}})
-    .then(function(){{ document.getElementById("printer-msg").style.display="block"; }});
-}}
 </script>
 </body>
 </html>
@@ -678,13 +562,11 @@ async def settings_page(request):
         static_dns=c.get("static_dns", "8.8.8.8"),
         wifi_ssid=c.get("wifi_ssid", ""),
         wifi_password=c.get("wifi_password", ""),
-        printer_ip=c.get("printer_ip", ""),
-        printer_port=c.get("printer_port", 9100),
     )
     return Response(html, headers={"Content-Type": "text/html"})
 
 
-NO_REBOOT_KEYS = {"gauge_serial", "company", "gauge_model", "printer_ip", "printer_port"}
+NO_REBOOT_KEYS = {"gauge_serial", "company", "gauge_model"}
 
 @app.route("/api/settings", methods=["POST"])
 async def save_settings(request):
@@ -714,51 +596,6 @@ async def _reboot_soon():
     machine.reset()
 
 
-@app.route("/api/printer/scan")
-async def printer_scan(request):
-    import printer_scan as ps
-    ps.start_scan()
-    return Response('{"status":"started"}', headers={"Content-Type": "application/json"})
-
-
-@app.route("/api/printer/results")
-async def printer_results(request):
-    import printer_scan as ps
-    data = json.dumps({
-        "status": ps.scan_status,
-        "found": [r["ip"] for r in ps.scan_results],
-        "scanned": len(ps.scan_results),
-    })
-    return Response(data, headers={"Content-Type": "application/json"})
-
-
-@app.route("/api/printer/set")
-async def printer_set(request):
-    m = _main
-    ip = request.args.get("ip", "")
-    if ip:
-        m.config["printer_ip"] = ip
-        try:
-            with open("config.json", "w") as f:
-                json.dump(m.config, f)
-        except OSError:
-            pass
-    return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
-
-
-@app.route("/api/autoprint/on")
-async def autoprint_on(request):
-    m = _main
-    m.set_auto_print(True)
-    return Response("ok", headers={"Content-Type": "text/plain"})
-
-
-@app.route("/api/autoprint/off")
-async def autoprint_off(request):
-    m = _main
-    m.set_auto_print(False)
-    return Response("ok", headers={"Content-Type": "text/plain"})
-
 
 @app.route("/api/sessions")
 async def api_sessions(request):
@@ -777,19 +614,6 @@ async def api_latest(request):
     )
 
 
-@app.route("/api/print")
-async def api_print(request):
-    m = _main
-    try:
-        bid = int(request.args.get("id", ""))
-    except (ValueError, TypeError):
-        return Response('{"error":"invalid id"}', headers={"Content-Type": "application/json"})
-    raw = m.get_raw_block(bid)
-    if raw is None:
-        return Response('{"error":"not available"}', headers={"Content-Type": "application/json"})
-    m.forward_to_printer(raw)
-    return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
-
 
 EXPORT_HTML = """\
 <!DOCTYPE html>
@@ -798,11 +622,12 @@ EXPORT_HTML = """\
 <meta charset="UTF-8">
 <title>Readings Export</title>
 <style>
-  body {{ font-family: monospace; font-size: 11pt; margin: 0.5in; color: #000; }}
-  .block {{ white-space: pre; page-break-inside: avoid; }}
+  @page {{ size: letter portrait; margin: 0.5in; }}
+  body {{ font-family: monospace; font-size: 11pt; margin: 0.5in; max-width: 7.5in; color: #000; }}
+  .block {{ white-space: pre-wrap; page-break-inside: avoid; }}
   .block + .block {{ margin-top: 1.5em; }}
   @media print {{
-    body {{ margin: 0.25in; }}
+    body {{ margin: 0; max-width: 100%; }}
   }}
 </style>
 </head>
@@ -813,6 +638,33 @@ EXPORT_HTML = """\
 """
 
 
+
+@app.route("/api/debug/raw")
+async def api_debug_raw(request):
+    """Dump raw captured text and block ID diagnostics."""
+    import uos
+    m = _main
+    available = {b["id"] for b in m._raw_blocks}
+    all_files = uos.listdir("/")
+    bin_files = [f for f in all_files if f.startswith("raw_") and f.endswith(".bin")]
+    lines = [
+        "raw_blocks IDs in memory: " + repr(sorted(available)),
+        "raw_*.bin files on flash: " + repr(sorted(bin_files)),
+        "all flash files: " + repr(sorted(all_files)),
+        "",
+    ]
+    for i, s in enumerate(_sessions):
+        raw = s.get("raw", "")
+        bid = s.get("block_id", "?")
+        has = str(bid).isdigit() and int(bid) in available
+        lines.append("=== session {} type={} block_id={} has_raw={} ===".format(
+            i, s.get("type", "?"), bid, has))
+        lines.append(repr(raw))
+        lines.append("")
+    body = "\n".join(lines) if lines else "No sessions in memory."
+    return Response(body, headers={"Content-Type": "text/plain"})
+
+
 @app.route("/api/export/selected")
 async def api_export_selected(request):
     m = _main
@@ -821,9 +673,18 @@ async def api_export_selected(request):
         ids = [int(x) for x in ids_raw.split(",") if x.strip()]
     except ValueError:
         ids = []
+    def _get_raw(bid):
+        raw = m.get_raw_block(bid)
+        if raw is None:
+            for s in _sessions:
+                if s.get("block_id") == bid or s.get("block_id") == str(bid):
+                    raw = s.get("raw_bytes")
+                    break
+        return raw
+
     blocks_html = ""
     for bid in ids:
-        raw = m.get_raw_block(bid)
+        raw = _get_raw(bid)
         if raw:
             text = raw.decode("ascii", "replace").replace("\r\n", "\n").replace("\r", "\n").strip()
             blocks_html += f'<div class="block">{text}</div>\n'
@@ -834,29 +695,6 @@ async def api_export_selected(request):
     return Response(html, headers={"Content-Type": "text/html"})
 
 
-@app.route("/api/print/selected", methods=["POST"])
-async def api_print_selected(request):
-    m = _main
-    ids = (request.json or {}).get("ids", [])
-    if not ids:
-        return Response('{"error":"no ids provided"}', headers={"Content-Type": "application/json"})
-    combined = b""
-    missing = []
-    for bid in ids:
-        raw = m.get_raw_block(int(bid))
-        if raw:
-            combined += raw
-        else:
-            missing.append(bid)
-    if not combined:
-        return Response('{"error":"no raw data available for selected readings"}',
-                        headers={"Content-Type": "application/json"})
-    m.forward_to_printer(combined)
-    result = {"status": "ok", "printed": len(ids) - len(missing)}
-    if missing:
-        result["missing"] = missing
-    return Response(json.dumps(result), headers={"Content-Type": "application/json"})
-
 
 @app.route("/api/log/clear", methods=["POST"])
 async def api_log_clear(request):
@@ -864,14 +702,15 @@ async def api_log_clear(request):
     import uos
     _sessions.clear()
     m.log_full = False
+    for b in m._raw_blocks:
+        try:
+            uos.remove(m._raw_block_path(b["id"]))
+        except OSError:
+            pass
     m._raw_blocks.clear()
     m._next_block_id = 0
     try:
         uos.remove(m.LOG_FILE)
-    except OSError:
-        pass
-    try:
-        uos.remove(m.RAW_BLOCKS_FILE)
     except OSError:
         pass
     return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
