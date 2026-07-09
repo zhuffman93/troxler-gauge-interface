@@ -13,3 +13,6 @@ fp-info-cache
 .history/
 *-backups/
 _autosave-*
+
+# Generated fab output (Gerbers/drill are regenerable from the .kicad_pcb)
+hardware/fab/
