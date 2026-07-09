@@ -1010,6 +1010,20 @@
 				(xyz 0 0 0)
 			)
 		)
+		(pad "" thru_hole circle
+			(at -18.04 1.42)
+			(size 4.4 4.4)
+			(drill 3.2)
+			(layers "*.Cu" "*.Mask")
+			(uuid "b0a42000-0000-4000-8000-000000000001")
+		)
+		(pad "" thru_hole circle
+			(at 6.96 1.42)
+			(size 4.4 4.4)
+			(drill 3.2)
+			(layers "*.Cu" "*.Mask")
+			(uuid "b0a42000-0000-4000-8000-000000000002")
+		)
 	)
 	(footprint "Capacitor_SMD:C_0603_1608Metric"
 		(layer "F.Cu")
@@ -3213,6 +3227,20 @@
 			(rotate
 				(xyz 0 0 0)
 			)
+		)
+		(pad "" thru_hole circle
+			(at -6.93 1.42)
+			(size 4.4 4.4)
+			(drill 3.2)
+			(layers "*.Cu" "*.Mask")
+			(uuid "b0a41000-0000-4000-8000-000000000001")
+		)
+		(pad "" thru_hole circle
+			(at 40.17 1.42)
+			(size 4.4 4.4)
+			(drill 3.2)
+			(layers "*.Cu" "*.Mask")
+			(uuid "b0a41000-0000-4000-8000-000000000002")
 		)
 	)
 	(footprint "Capacitor_SMD:C_0603_1608Metric"
@@ -6188,8 +6216,8 @@
 		)
 	)
 	(gr_rect
-		(start 100 90)
-		(end 161.5 163)
+		(start 100 90.92)
+		(end 161.5 162.18)
 		(stroke
 			(width 0.1)
 			(type default)
