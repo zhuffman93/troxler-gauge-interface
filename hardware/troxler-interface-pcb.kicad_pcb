@@ -248,7 +248,7 @@
 	(footprint "Connector_Dsub:DSUB-9_Socket_Horizontal_P2.77x2.84mm_EdgePinOffset9.40mm"
 		(layer "F.Cu")
 		(uuid "21548427-90e1-42aa-b8c1-1ccc69fe1efa")
-		(at 135.54 151.26)
+		(at 136.29 151.26)
 		(descr "9-pin D-Sub connector, horizontal/angled (90 deg), THT-mount, socket (female), pitch 2.77x2.84mm, pin-PCB-offset 9.4mm, see https://docs.rs-online.com/02d6/0900766b81585df2.pdf")
 		(tags "9-pin D-Sub connector horizontal angled 90deg THT socket pitch 2.77x2.84mm pin-PCB-offset 9.4mm")
 		(property "Reference" "J2"
@@ -1808,7 +1808,7 @@
 	(footprint "Connector_Dsub:DSUB-25_Pins_Horizontal_P2.77x2.84mm_EdgePinOffset9.40mm"
 		(layer "F.Cu")
 		(uuid "b76f307c-e5ee-4294-814a-7cf80312a681")
-		(at 146.775 101.84 180)
+		(at 147.37 101.84 180)
 		(descr "25-pin D-Sub connector, horizontal/angled (90 deg), THT-mount, pins (male), pitch 2.77x2.84mm, pin-PCB-offset 9.4mm, see https://docs.rs-online.com/02d6/0900766b81585df2.pdf")
 		(tags "25-pin D-Sub connector horizontal angled 90deg THT pins pitch 2.77x2.84mm pin-PCB-offset 9.4mm")
 		(property "Reference" "J1"
