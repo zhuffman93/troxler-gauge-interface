@@ -52,6 +52,17 @@ db25_w = 43.4;  db25_h = 12.4;
 db9_w  = 21.6;  db9_h  = 12.4;
 usb_w  = 12;    usb_h  = 7;
 
+/* [Lid label] */
+lid_text  = "ZQC Troxler Interface";
+text_size = 5.5;
+text_h    = 0.8;        // raised emboss height
+
+/* [Status-LED light pipe -- turn on once you locate the Pico LED] */
+led_pipe   = false;     // set true to add the hole
+led_x      = 15;        // *** VERIFY *** LED position from LEFT/USB edge
+led_y      = 41.58;     // *** VERIFY *** LED position from TOP/DB25 edge
+led_pipe_d = 3;
+
 $fn = 48;
 
 // ---------------- derived geometry ----------------
@@ -110,12 +121,22 @@ module base(){
 
 // ---------------- LID ----------------
 module lid(){
-    difference(){
-        rrect(outX, outY, lid_t, fillet);
-        for(p = posts){
-            translate([p[0], p[1], -0.1]) cylinder(d=m3_free, h=lid_t+0.2);       // shaft
-            translate([p[0], p[1], lid_t-head_h]) cylinder(d=head_d, h=head_h+0.1);// head recess
+    union(){
+        difference(){
+            rrect(outX, outY, lid_t, fillet);
+            for(p = posts){
+                translate([p[0], p[1], -0.1]) cylinder(d=m3_free, h=lid_t+0.2);        // shaft
+                translate([p[0], p[1], lid_t-head_h]) cylinder(d=head_d, h=head_h+0.1);// head recess
+            }
+            // optional status-LED light pipe (hole through the lid over the Pico LED)
+            if(led_pipe)
+                translate([bx0+led_x, by0+led_y, -0.1]) cylinder(d=led_pipe_d, h=lid_t+0.2);
         }
+        // raised label on the lid top
+        translate([outX/2, outY/2, lid_t])
+            linear_extrude(text_h)
+                text(lid_text, size=text_size, halign="center", valign="center",
+                     font="Liberation Sans:style=Bold");
     }
 }
 
