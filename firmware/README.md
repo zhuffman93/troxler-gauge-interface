@@ -2,49 +2,48 @@
 
 MicroPython firmware for the Raspberry Pi Pico W.
 
-Tested against MicroPython **v1.28.0** for the Raspberry Pi Pico W. Flash the
-MicroPython UF2 first (hold BOOTSEL, drag the UF2 onto the RPI-RP2 drive),
-then copy the firmware files below.
+The firmware runs on MicroPython v1.28.0 for the Pico W. Flash MicroPython first. Hold the BOOTSEL button, connect the USB cable, and release the button. Drag the MicroPython UF2 file onto the RPI-RP2 drive. The Pico reboots and runs MicroPython.
 
-## Files to deploy to the Pico W
+## Files to deploy
 
-Copy all of these to the Pico W's root filesystem (via Thonny or mpremote):
+Copy all of these files to the root of the Pico file system with Thonny or mpremote:
 
-- `main.py` — entry point, UART capture loop + web server startup
-- `web.py` — microdot routes and dashboard HTML
-- `captive_portal.py` — first-boot WiFi setup access point
-- `microdot.py` — web framework (bundled; pinned to microdot v2.6.2)
-- `config.json` — your WiFi credentials and settings (copy from config.example.json)
+- `main.py` : entry point, serial capture loop, web server startup
+- `web.py` : dashboard routes and HTML
+- `captive_portal.py` : first-boot WiFi setup access point
+- `microdot.py` : web framework (bundled, microdot v2.6.2)
+- `config.json` : your WiFi credentials and settings (copy `config.example.json`)
 
-`microdot.py` is included in this folder and in the release zip — no separate
-download needed.
+`microdot.py` is included in this folder and in the release zip. You do not need a separate download.
 
-## Deploying with Thonny
+## Deploy with Thonny
 
-1. Open Thonny, connect to the Pico W (bottom-right interpreter selector → MicroPython (Raspberry Pi Pico))
-2. File → Open each file from this folder, then File → Save as → save to Pico W
-3. Copy config.example.json to config.json on the Pico W and fill in your WiFi details
-4. Press the green Run button (or reset the Pico W) — the REPL will print the assigned IP address
+1. Open Thonny.
+2. Select the interpreter "MicroPython (Raspberry Pi Pico)" in the bottom right corner.
+3. Open the Files panel (View > Files).
+4. Select the five files above in the top panel.
+5. Right-click the selection and select "Upload to /".
+6. Press Ctrl+D in the Shell to reboot. The Shell shows the IP address.
 
 ## First-time WiFi setup
 
-On first boot (or if WiFi credentials are missing/wrong), the Pico W starts
-a setup access point instead of the normal dashboard:
+If `config.json` has no valid WiFi credentials, the Pico starts a setup access point:
 
-1. On your phone or laptop, connect to the WiFi network **TroxlerSetup** (no password)
-2. A setup page should open automatically (captive portal)
-3. Enter your WiFi network name, password, and a unique hostname for this unit
-4. Tap Save — the device reboots and joins your network
-5. Reconnect your device to your normal WiFi and open **http://&lt;hostname&gt;.local**
+1. Connect your phone or laptop to the WiFi network **TroxlerSetup** (no password).
+2. A setup page opens automatically (captive portal).
+3. Enter your WiFi network name, your password, and a unique hostname for this unit.
+4. Tap Save. The device reboots and joins your network.
+5. Reconnect to your normal WiFi and open `http://<hostname>.local`.
 
-If multiple units are on the same network, give each a unique hostname
-(e.g. troxler-lab1, troxler-plant2) during setup.
+If you have more than one unit on the same network, give each unit a unique hostname. Examples: troxler-lab1, troxler-plant2.
 
-## Accessing the dashboard
+If `.local` names do not resolve on a computer, use the IP address. A DHCP reservation on the router keeps the IP address stable.
 
-Open a browser on any device on the same WiFi network and go to:
-  http://<IP printed in REPL>/
+## Dashboard access
 
-The page auto-refreshes every 30 seconds. The JSON API is at:
-  http://<IP>/api/sessions   — all stored readings
-  http://<IP>/api/latest     — most recent reading only
+Open a browser on the same network and go to `http://<IP address>/`.
+
+The page refreshes every 30 seconds. The JSON API endpoints are:
+
+- `http://<IP>/api/sessions` : all stored readings
+- `http://<IP>/api/latest` : the most recent reading
