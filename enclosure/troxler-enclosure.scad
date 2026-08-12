@@ -53,10 +53,12 @@ db9_w  = 21.6;  db9_h  = 12.4;
 usb_w  = 12;    usb_h  = 7;
 
 /* [Lid logo -- ZQC mark] */
-logo_file = "zqc_logo.svg";
+// The mark comes from zqc_logo_poly.scad, GENERATED from zqc_logo.svg by
+// svg_logo_to_scad.py (OpenSCAD 2021.01's own SVG import makes a broken
+// mesh that fails CSG). Re-run that script if the SVG artwork changes.
 logo_w    = 45;         // logo width on the lid (aspect ratio kept)
 logo_h    = 0.8;        // raised emboss height
-logo_flip = true;       // set false if the logo renders mirrored
+logo_flip = false;      // set true only if the logo renders mirrored
 
 /* [Status-LED light pipe -- turn on once you locate the Pico LED] */
 led_pipe   = false;     // set true to add the hole
@@ -120,6 +122,14 @@ module base(){
         }
 }
 
+// centered, scaled 2D logo outline (zqc_logo_2d comes from the generated
+// polygon file -- already centered on the origin)
+use <zqc_logo_poly.scad>
+module logo_2d(){
+    resize([logo_w, 0], auto=true)
+        zqc_logo_2d();
+}
+
 // ---------------- LID ----------------
 module lid(){
     union(){
@@ -133,12 +143,14 @@ module lid(){
             if(led_pipe)
                 translate([bx0+led_x, by0+led_y, -0.1]) cylinder(d=led_pipe_d, h=lid_t+0.2);
         }
-        // raised ZQC logo on the lid top
+        // raised ZQC logo on the lid top. import() has no center option in
+        // OpenSCAD 2021.01, so shift the measured artwork center to the
+        // origin first; resize then scales about the origin, keeping it
+        // centered. (mirror() must never get a zero vector -- it degenerates.)
         translate([outX/2, outY/2, lid_t])
             linear_extrude(logo_h)
-                mirror([0, logo_flip ? 1 : 0, 0])
-                    resize([logo_w, 0], auto=true)
-                        import(logo_file, center=true);
+                if(logo_flip) mirror([0,1,0]) logo_2d();
+                else          logo_2d();
     }
 }
 
