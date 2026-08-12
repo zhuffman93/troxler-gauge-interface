@@ -2598,7 +2598,7 @@
 		(descr "Raspberry Pi Pico W surface-mount footprint with debug pads for hand soldering (not compatible with non-wireless Pico), supports Raspberry Pi Pico 2 W, https://datasheets.raspberrypi.com/picow/pico-w-datasheet.pdf")
 		(tags "module usb pcb swd antenna")
 		(property "Reference" "A1"
-			(at 11.7475 24.765 90)
+			(at 13.2 22.8 90)
 			(unlocked yes)
 			(layer "F.SilkS")
 			(uuid "90a40146-a0eb-4b4f-b51e-6d56327551c5")

@@ -16,3 +16,7 @@ _autosave-*
 
 # Generated fab output (Gerbers/drill are regenerable from the .kicad_pcb)
 hardware/fab/
+
+# Installers and stray KiCad artifacts
+*.exe
+*.kicad_pcb.kicad_prl
