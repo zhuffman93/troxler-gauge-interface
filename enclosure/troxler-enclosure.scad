@@ -1,6 +1,6 @@
 // ================================================================
 //  Troxler 3241-C Network Interface -- Enclosure (board v2)
-//  Slim three-piece design for the 50.3 x 55.5 mm PCB:
+//  Slim three-piece design for the 52.5 x 55.5 mm PCB:
 //    BASE     -- walls hug the board; connector openings are OPEN-TOP
 //                slots (the lid closes them), so there are no bridges
 //                or overhangs anywhere. Prints open-side-up.
@@ -26,8 +26,8 @@
 
 part = "both";          // "both" | "base" | "lid" | "spacers"
 
-/* [PCB -- board v2: USB RIGHT edge, antenna LEFT, U1+caps on BOTTOM] */
-board_x  = 50.3;
+/* [PCB -- board v2d (52.5 x 55.5): USB RIGHT edge, antenna LEFT, U1+caps on BOTTOM] */
+board_x  = 52.5;
 board_y  = 55.5;
 board_t  = 1.6;
 
@@ -42,7 +42,7 @@ usb_y        = 31.38;   // USB position from the TOP (DB25) board edge
 wall    = 2;
 floor_t = 2;
 lid_t   = 2;
-gap_l   = 2.5;          // antenna overhang lives here
+gap_l   = 0.5;          // antenna is fully on-board in v2d -- hug it
 gap_r   = 1.35;         // = USB overhang -> port face flush with inner wall
 gap_t   = 0.5;          // D-sub faces flush with board edges -> hug them
 gap_b   = 0.5;
@@ -59,7 +59,7 @@ mstand_r = 3.4;         // floor standoff radius
 
 /* [Board mount holes -- x from LEFT edge, y from TOP edge]
    H1, H4 flanks under the DB25; H2, H3 bottom corners */
-mount = [ [7.4, 16.08], [42.9, 16.08], [5.0, 50.5], [45.3, 50.5] ];
+mount = [ [8.5, 16.08], [44, 16.08], [6.1, 50.5], [46.4, 50.5] ];
 
 /* [Connector cutouts -- Winford panel dims + 1mm clearance]
    All wall openings run to the top rim (open slots closed by the lid). */
