@@ -1,30 +1,37 @@
 # Troxler gauge interface
 
-Network interface for the Troxler 3241-C asphalt content gauge. Replaces the
-gauge's dot-matrix printer with a small board (Raspberry Pi Pico W) that:
+A network interface kit for the Troxler 3241-C asphalt content gauge. The gauge normally prints to a dot-matrix printer through an RS-232 port. This kit puts a small board between the gauge and the printer. The board:
 
-- reads the gauge's RS-232 serial output
-- parses test readings
-- serves a web dashboard for viewing readings from a browser
-- lets you print or save readings as PDF from any browser on the network
+- reads the serial output from the gauge
+- parses each measurement and calibration
+- serves a web dashboard on the local network
+- prints readings or saves them as PDF from any browser
+- forwards every byte to the original dot-matrix printer in real time
 
 ## Status
 
-Protocol not yet confirmed — see [docs/PROTOCOL.md](docs/PROTOCOL.md) for the
-bench test plan and findings.
+- Firmware: v1.0.0 released and tested against a real gauge.
+- Board: v1 (62 x 72 mm) assembled and tested. Board v2 (52.5 x 55.5 mm) is routed, checked, and ready for fabrication.
+- Enclosure: three-piece printed design, modeled and ready. The final fit check waits for v2 boards.
 
-## Repo layout
+## Repository layout
 
-- `firmware/` — MicroPython firmware for the Pico W
-- `hardware/` — KiCad PCB design (MAX3232 level shifter, DB25 connector, Pico W carrier)
-- `enclosure/` — 3D-printable case files
-- `docs/` — protocol notes, wiring diagrams, build instructions
+- `firmware/` : MicroPython firmware for the Raspberry Pi Pico W
+- `hardware/` : KiCad project, connector datasheets, fabrication outputs
+- `enclosure/` : OpenSCAD enclosure and the ZQC logo source
+- `docs/` : gauge protocol notes and wiring reference
 
-## Hardware needed
+## Bill of materials (one unit)
 
-- Raspberry Pi Pico W
-- MAX3232 RS-232 level shifter (breakout or onboard once PCB exists)
-- DB25 connector (mates with the gauge's printer/computer port)
+| Ref | Part | Example part number |
+|-----|------|---------------------|
+| A1 | Raspberry Pi Pico W | SC0918 |
+| U1 | MAX3232 transceiver, SOIC-16, ESD protected | MAX3232ECDR |
+| C1 to C5 | 100 nF ceramic capacitor, 0603, X7R | CL10B104KO8NNNC |
+| J1 | DB25 male, right angle, board lock | Winford CNR25M |
+| J2 | DB9 female, right angle, board lock | Winford CNR9F |
+| screws | M3 x 20 pan head, self tapping, 4 pieces | |
+| power | USB wall adapter and micro-USB cable | |
 
 ## License
 

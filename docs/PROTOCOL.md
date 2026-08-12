@@ -6,8 +6,8 @@
 - **Data bits:** 8
 - **Parity:** None
 - **Stop bits:** 1
-- **Flow control:** handshake lines required — DB25 pins 4↔5 shorted, pins 6+8+20 tied together
-- **Line endings:** CRLF (Windows \r\n)
+- **Flow control:** handshake lines are required. Short DB25 pins 4 and 5. Tie pins 6, 8, and 20 together.
+- **Line endings:** CRLF
 - **Encoding:** plain ASCII, no printer control codes
 
 ## Connector
@@ -18,20 +18,20 @@ Gauge rear panel, DB25 port (female).
 |----------|--------|
 | 2 | TD (gauge transmits) |
 | 3 | RD (gauge receives) |
-| 4 | RTS — short to pin 5 |
-| 5 | CTS — short to pin 4 |
-| 6 | DSR — tie to pins 8 and 20 |
+| 4 | RTS, short to pin 5 |
+| 5 | CTS, short to pin 4 |
+| 6 | DSR, tie to pins 8 and 20 |
 | 7 | GND |
-| 8 | DCD — tie to pins 6 and 20 |
-| 20 | DTR — tie to pins 6 and 8 |
+| 8 | DCD, tie to pins 6 and 20 |
+| 20 | DTR, tie to pins 6 and 8 |
 
 ## Output format
 
 Each test print produces two blocks in sequence.
 
-### Block 1 — calibration header
+### Block 1: calibration header
 
-Delimited by `***` on both ends. Prints when test is initiated.
+Lines of `*` characters delimit the block. The gauge prints it when a test starts.
 
 ```
 ********************************
@@ -55,9 +55,9 @@ A3: 0.000000000
 *******************************
 ```
 
-### Block 2 — measurement result
+### Block 2: measurement result
 
-Starts with `***`, ends with `---` (dashes, not stars). Contains the actual result.
+The block starts with a line of `*` characters and ends with a line of `-` characters. It contains the result.
 
 ```
 ********************************
@@ -80,9 +80,9 @@ Counts: 2895   %Asphalt:   4.57
 ### Calibration header fields
 
 | Field | Key string |
-|-------|-----------|
-| Serial number | `Serial Number:` — first token after colon |
-| Print date | `Serial Number:` — second token after colon |
+|-------|------------|
+| Serial number | `Serial Number:` first token after the colon |
+| Print date | `Serial Number:` second token after the colon |
 | Calibration number | `Calibration Number:` |
 | Mix ID | `Mix ID:` |
 | Number of samples | `Number of Samples:` |
@@ -97,19 +97,19 @@ Counts: 2895   %Asphalt:   4.57
 ### Measurement result fields
 
 | Field | Key string | Notes |
-|-------|-----------|-------|
+|-------|------------|-------|
 | Project number | `PROJECT NUMBER:` | |
-| Sample number | `Sample #` | value is rest of line |
+| Sample number | `Sample #` | value is the rest of the line |
 | Time | line after `Sample #` | format "H:MM AM/PM" |
-| Date | same line as time | format M/DD/YY |
+| Date | same line as the time | format M/DD/YY |
 | Weight | `Weight:` | same line as Background |
 | Background | `Background:` | same line as Weight |
 | Calibration number | `Calib#` | |
 | Count time | `Count Time:` | |
 | Counts | `Counts:` | same line as %Asphalt |
-| **%Asphalt** | `%Asphalt:` | **primary result — same line as Counts** |
+| **%Asphalt** | `%Asphalt:` | **primary result, same line as Counts** |
 
 ### Block type detection
 
-- Line of `*` characters = block boundary (start or end of calibration header; start of result block)
-- Line of `-` characters = end of result block
+- A line of `*` characters is a block boundary. It starts or ends a calibration header. It also starts a result block.
+- A line of `-` characters ends a result block.
