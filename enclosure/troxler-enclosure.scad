@@ -122,45 +122,46 @@ module logo_2d(){
 }
 
 // ---------------- LID ----------------
-// Flat plate + 4 bosses that reach down to the PCB. Screws pass through
-// plate + boss + board hole and bite into the base standoffs, clamping
-// the whole stack.
+// Modeled in ASSEMBLY orientation: plate on top, bosses hanging DOWN to
+// the PCB, logo raised on the outward (top) face. Screws drop in from
+// the top, pass boss + board hole, and bite into the base standoffs.
+// (No flips in the model -- the asymmetric side gaps mean a mirrored lid
+// would NOT align. To print, rotate 180deg in the SLICER so the flat top
+// lies on the bed and the bosses point up.)
 module lid(){
+    // hole-pattern center -- the logo centers on the 4 screws, not the lid
+    hpc = [bx0 + (mount[0][0]+mount[1][0]+mount[2][0]+mount[3][0])/4,
+           by0 + (mount[0][1]+mount[1][1]+mount[2][1]+mount[3][1])/4];
     union(){
         difference(){
             union(){
                 rrect(outX, outY, lid_t, fillet);
-                // bosses (lid prints top-side-down; bosses point up = fine)
                 for(m = mount)
-                    translate([bx0+m[0], by0+m[1], lid_t-0.01])
+                    translate([bx0+m[0], by0+m[1], -lid_clear])
                         cylinder(r=boss_r, h=lid_clear+0.01);
             }
             for(m = mount){
-                translate([bx0+m[0], by0+m[1], -0.1])
-                    cylinder(d=m3_free, h=lid_t+lid_clear+0.2);   // screw bore
-                translate([bx0+m[0], by0+m[1], -0.1])
-                    cylinder(d=head_d, h=head_h+0.1);             // head recess
+                translate([bx0+m[0], by0+m[1], -lid_clear-0.1])
+                    cylinder(d=m3_free, h=lid_clear+lid_t+0.2);    // screw bore
+                translate([bx0+m[0], by0+m[1], lid_t-head_h])
+                    cylinder(d=head_d, h=head_h+0.1);              // head recess
             }
             if(led_pipe)
-                translate([bx0+led_x, by0+led_y, -0.1])
-                    cylinder(d=led_pipe_d, h=lid_t+0.2);
+                translate([bx0+led_x, by0+led_y, -lid_clear-0.1])
+                    cylinder(d=led_pipe_d, h=lid_clear+lid_t+0.2);
         }
-        // raised ZQC logo on the OUTWARD face (z=0 side -- the bosses point
-        // the other way). Extruded downward and X-mirrored so it reads
-        // correctly when that face is viewed from outside.
-        translate([bcx, outY/2, 0])
-            mirror([0,0,1])
-                linear_extrude(logo_h)
-                    mirror([1,0,0])
-                        if(logo_flip) mirror([0,1,0]) logo_2d();
-                        else          logo_2d();
+        // raised ZQC logo, right-reading, centered on the screw pattern
+        translate([hpc[0], hpc[1], lid_t])
+            linear_extrude(logo_h)
+                if(logo_flip) mirror([0,1,0]) logo_2d();
+                else          logo_2d();
     }
 }
 
 // ---------------- layout ----------------
 if(part == "base" || part == "both") base();
 if(part == "lid")                    lid();
-if(part == "both") translate([0, 0, baseH + 18]) mirror([0,0,1]) translate([0,0,-lid_t]) lid();
+if(part == "both") translate([0, 0, baseH + lid_clear + 18]) lid();
 
 echo(str("Outer box: ", outX, " x ", outY, " x ", baseH+lid_t, " mm"));
 echo(str("Cavity:    ", inX,  " x ", inY,  " x ", inZ, " mm"));
