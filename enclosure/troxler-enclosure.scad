@@ -1,25 +1,30 @@
 // ================================================================
 //  Troxler 3241-C Network Interface -- Enclosure (board v2)
-//  Slim two-part box for the 50.3 x 55.5 mm PCB. The FOUR LID SCREWS
-//  pass through lid bosses, through the PCB's own mounting holes, and
-//  bite into the floor standoffs -- one screw set clamps lid + board +
-//  base. No corner posts, so the walls hug the board:
-//    left  gap 2.5  (antenna overhang ~1.95)
-//    right gap 1.35 (USB face lands FLUSH with the inner wall)
-//    top/bottom gap 0.5 (D-sub flanges seat against the wall, panel-style)
+//  Slim three-piece design for the 50.3 x 55.5 mm PCB:
+//    BASE     -- walls hug the board; connector openings are OPEN-TOP
+//                slots (the lid closes them), so there are no bridges
+//                or overhangs anywhere. Prints open-side-up.
+//    LID      -- flat plate, logo up, screw counterbores. Prints flat.
+//    SPACERS  -- 4 separate tubes (print standing) that sit between the
+//                lid and the PCB so the screws clamp the whole stack.
+//
+//  SCREWS: 4x M3 x 20 self-tapping (pan head) -- a standard length.
+//    stack: lid 2 (head recessed) + spacer 13 + PCB 1.6 + 5.4 thread
+//    engagement in the standoff pilot (5.5 available). The screw at
+//    mount[0] (H1, antenna side) should be NYLON -- also standard.
 //
 //  HOW TO USE
-//    1. Set part = "base" (then "lid"), F6, File > Export > STL.
-//    2. Print: PLA/PETG, 0.2mm layers, ~20% infill.
-//       BASE open-side-up, LID top-side-down -- no supports.
-//    3. Assemble: board onto standoffs, lid on, 4x M3 self-tap screws
-//       (~M3x25). The FIRST mount position (H1, antenna side) takes the
-//       NYLON screw.
+//    1. part = "base" / "lid" / "spacers", F6, export STL each.
+//    2. Print: PLA/PETG, 0.2mm, ~20% infill. Base open-side-up, lid as
+//       modeled (logo up -- flip in the slicer if you prefer it on the
+//       bed), spacers standing. No supports needed anywhere.
+//    3. Assemble: board onto standoffs -> spacers over the holes ->
+//       lid on -> 4x M3x20 (nylon at H1).
 //
-//  *** VERIFY *** the fit values against the real CNR25M / CNR9F / Pico.
+//  *** VERIFY *** fit values against the real CNR25M / CNR9F / Pico.
 // ================================================================
 
-part = "both";          // "both" (exploded preview) | "base" | "lid"
+part = "both";          // "both" | "base" | "lid" | "spacers"
 
 /* [PCB -- board v2: USB RIGHT edge, antenna LEFT, U1+caps on BOTTOM] */
 board_x  = 50.3;
@@ -27,7 +32,8 @@ board_y  = 55.5;
 board_t  = 1.6;
 
 /* [Fit -- VERIFY against real parts] */
-lid_clear    = 16;      // *** VERIFY *** headroom above PCB (D-sub body)
+lid_clear    = 13;      // *** VERIFY *** headroom above PCB; must exceed the
+                        // D-sub body height (~12.5) and sets SPACER length
 cut_center_z = 8;       // *** VERIFY *** D-sub mating-axis height above PCB top
 usb_center_z = 2;       // *** VERIFY *** USB center height above PCB top
 usb_y        = 31.38;   // USB position from the TOP (DB25) board edge
@@ -43,21 +49,23 @@ gap_b   = 0.5;
 standoff_h = 4;         // clears bottom-side U1 (~1.8) + D-sub tails (~2.5)
 fillet  = 2;
 
-/* [Screws -- M3 self-tapping, ~25mm; nylon at mount[0]] */
+/* [Screws -- M3x20 self-tapping; NYLON at mount[0]] */
 pilot_d  = 2.5;         // self-tap pilot in the standoffs
-m3_free  = 3.4;         // clearance bore through lid boss + board hole
+pilot_depth = 5.5;      // stays 0.5 short of breaking through the floor
+m3_free  = 3.4;         // clearance bore (lid + spacers)
 head_d   = 6;  head_h = 2;
-boss_r   = 3.4;         // lid boss around the screw
+spacer_r = 3.4;         // spacer tube outer radius
 mstand_r = 3.4;         // floor standoff radius
 
 /* [Board mount holes -- x from LEFT edge, y from TOP edge]
    H1 (NYLON, antenna side), H4 flanks; H2, H3 bottom corners */
 mount = [ [7.4, 16.08], [42.9, 16.08], [5.0, 50.5], [45.3, 50.5] ];
 
-/* [Connector cutouts -- Winford panel dims + 1mm clearance] */
-db25_w = 43.4;  db25_h = 12.4;
-db9_w  = 21.6;  db9_h  = 12.4;
-usb_w  = 13;    usb_h  = 9;   // overmold passes the wall to reach the port
+/* [Connector cutouts -- Winford panel dims + 1mm clearance]
+   All wall openings run to the top rim (open slots closed by the lid). */
+db25_w = 43.4;  db25_bot = 1.8;   // opening bottom = center - h/2 above PCB
+db9_w  = 21.6;  db9_bot  = 1.8;
+usb_w  = 13;    usb_bot  = -2.5;  // below PCB top: plug overmold droops
 
 /* [Lid logo -- ZQC mark (generated polygons; see svg_logo_to_scad.py)] */
 logo_w    = 40;
@@ -84,6 +92,9 @@ brdTopZ = brdZ + board_t;
 bx0 = wall + gap_l;              // board top-left corner in box coords
 by0 = wall + gap_t;
 bcx = bx0 + board_x/2;           // board center X (cutouts center on the BOARD)
+// hole-pattern center -- logo centers on the 4 screws, not the lid
+hpc = [bx0 + (mount[0][0]+mount[1][0]+mount[2][0]+mount[3][0])/4,
+       by0 + (mount[0][1]+mount[1][1]+mount[2][1]+mount[3][1])/4];
 
 module rrect(x, y, z, r){
     hull() for(i=[r, x-r]) for(j=[r, y-r]) translate([i,j,0]) cylinder(r=r, h=z);
@@ -95,22 +106,23 @@ module base(){
         rrect(outX, outY, baseH, fillet);
         translate([wall, wall, floor_t])
             rrect(inX, inY, inZ+1, max(0.5, fillet-wall));
-        // DB25 -- top (-Y) wall, centered on the board
-        translate([bcx - db25_w/2, -0.5, brdTopZ + cut_center_z - db25_h/2])
-            cube([db25_w, wall+1, db25_h]);
-        // DB9 -- bottom (+Y) wall
-        translate([bcx - db9_w/2, outY-wall-0.5, brdTopZ + cut_center_z - db9_h/2])
-            cube([db9_w, wall+1, db9_h]);
-        // USB -- RIGHT (+X) wall; port face is flush with the inner wall
-        translate([outX-wall-0.5, by0 + usb_y - usb_w/2, brdTopZ + usb_center_z - usb_h/2])
-            cube([wall+1, usb_w, usb_h]);
+        // DB25 slot -- top (-Y) wall, open to the rim
+        translate([bcx - db25_w/2, -0.5, brdTopZ + db25_bot])
+            cube([db25_w, wall+1, baseH]);
+        // DB9 slot -- bottom (+Y) wall
+        translate([bcx - db9_w/2, outY-wall-0.5, brdTopZ + db9_bot])
+            cube([db9_w, wall+1, baseH]);
+        // USB slot -- RIGHT (+X) wall; port face flush with inner wall
+        translate([outX-wall-0.5, by0 + usb_y - usb_w/2, brdTopZ + usb_bot])
+            cube([wall+1, usb_w, baseH]);
     }
     // floor standoffs under the board mount holes (self-tap pilots)
     for(m = mount)
         translate([bx0+m[0], by0+m[1], floor_t])
         difference(){
             cylinder(r=mstand_r, h=standoff_h);
-            translate([0,0,standoff_h-7]) cylinder(d=pilot_d, h=7+0.1);
+            translate([0,0,standoff_h-pilot_depth])
+                cylinder(d=pilot_d, h=pilot_depth+0.1);
         }
 }
 
@@ -121,34 +133,20 @@ module logo_2d(){
         zqc_logo_2d();
 }
 
-// ---------------- LID ----------------
-// Modeled in ASSEMBLY orientation: plate on top, bosses hanging DOWN to
-// the PCB, logo raised on the outward (top) face. Screws drop in from
-// the top, pass boss + board hole, and bite into the base standoffs.
-// (No flips in the model -- the asymmetric side gaps mean a mirrored lid
-// would NOT align. To print, rotate 180deg in the SLICER so the flat top
-// lies on the bed and the bosses point up.)
+// ---------------- LID (flat plate -- no overhangs) ----------------
 module lid(){
-    // hole-pattern center -- the logo centers on the 4 screws, not the lid
-    hpc = [bx0 + (mount[0][0]+mount[1][0]+mount[2][0]+mount[3][0])/4,
-           by0 + (mount[0][1]+mount[1][1]+mount[2][1]+mount[3][1])/4];
     union(){
         difference(){
-            union(){
-                rrect(outX, outY, lid_t, fillet);
-                for(m = mount)
-                    translate([bx0+m[0], by0+m[1], -lid_clear])
-                        cylinder(r=boss_r, h=lid_clear+0.01);
-            }
+            rrect(outX, outY, lid_t, fillet);
             for(m = mount){
-                translate([bx0+m[0], by0+m[1], -lid_clear-0.1])
-                    cylinder(d=m3_free, h=lid_clear+lid_t+0.2);    // screw bore
+                translate([bx0+m[0], by0+m[1], -0.1])
+                    cylinder(d=m3_free, h=lid_t+0.2);
                 translate([bx0+m[0], by0+m[1], lid_t-head_h])
-                    cylinder(d=head_d, h=head_h+0.1);              // head recess
+                    cylinder(d=head_d, h=head_h+0.1);
             }
             if(led_pipe)
-                translate([bx0+led_x, by0+led_y, -lid_clear-0.1])
-                    cylinder(d=led_pipe_d, h=lid_clear+lid_t+0.2);
+                translate([bx0+led_x, by0+led_y, -0.1])
+                    cylinder(d=led_pipe_d, h=lid_t+0.2);
         }
         // raised ZQC logo, right-reading, centered on the screw pattern
         translate([hpc[0], hpc[1], lid_t])
@@ -158,10 +156,29 @@ module lid(){
     }
 }
 
+// ---------------- SPACERS (print 4, standing) ----------------
+module spacer(){
+    difference(){
+        cylinder(r=spacer_r, h=lid_clear);
+        translate([0,0,-0.1]) cylinder(d=m3_free, h=lid_clear+0.2);
+    }
+}
+module spacers(){
+    for(i=[0:3]) translate([i*10, 0, 0]) spacer();
+}
+
 // ---------------- layout ----------------
 if(part == "base" || part == "both") base();
-if(part == "lid")                    lid();
-if(part == "both") translate([0, 0, baseH + lid_clear + 18]) lid();
+if(part == "lid")     lid();
+if(part == "spacers") spacers();
+if(part == "both"){
+    // spacers shown assembled on the board plane
+    for(m = mount)
+        translate([bx0+m[0], by0+m[1], brdTopZ]) %spacer();
+    translate([0, 0, baseH + 14]) lid();
+}
 
 echo(str("Outer box: ", outX, " x ", outY, " x ", baseH+lid_t, " mm"));
 echo(str("Cavity:    ", inX,  " x ", inY,  " x ", inZ, " mm"));
+echo(str("Screws: 4x M3x20 pan head (engagement ",
+         20 - lid_clear - board_t, "mm of ", pilot_depth, "mm pilot)"));
