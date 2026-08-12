@@ -52,10 +52,11 @@ db25_w = 43.4;  db25_h = 12.4;
 db9_w  = 21.6;  db9_h  = 12.4;
 usb_w  = 12;    usb_h  = 7;
 
-/* [Lid label] */
-lid_text  = "ZQC Troxler Interface";
-text_size = 5.5;
-text_h    = 0.8;        // raised emboss height
+/* [Lid logo -- ZQC mark] */
+logo_file = "zqc_logo.svg";
+logo_w    = 45;         // logo width on the lid (aspect ratio kept)
+logo_h    = 0.8;        // raised emboss height
+logo_flip = true;       // set false if the logo renders mirrored
 
 /* [Status-LED light pipe -- turn on once you locate the Pico LED] */
 led_pipe   = false;     // set true to add the hole
@@ -132,11 +133,12 @@ module lid(){
             if(led_pipe)
                 translate([bx0+led_x, by0+led_y, -0.1]) cylinder(d=led_pipe_d, h=lid_t+0.2);
         }
-        // raised label on the lid top
+        // raised ZQC logo on the lid top
         translate([outX/2, outY/2, lid_t])
-            linear_extrude(text_h)
-                text(lid_text, size=text_size, halign="center", valign="center",
-                     font="Liberation Sans:style=Bold");
+            linear_extrude(logo_h)
+                mirror([0, logo_flip ? 1 : 0, 0])
+                    resize([logo_w, 0], auto=true)
+                        import(logo_file, center=true);
     }
 }
 
