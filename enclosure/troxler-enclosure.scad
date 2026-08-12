@@ -10,8 +10,8 @@
 //
 //  SCREWS: 4x M3 x 20 self-tapping (pan head) -- a standard length.
 //    stack: lid 2 (head recessed) + spacer 13 + PCB 1.6 + 5.4 thread
-//    engagement in the standoff pilot (5.5 available). The screw at
-//    mount[0] (H1, antenna side) should be NYLON -- also standard.
+//    engagement in the standoff pilot (5.5 available). All-metal screws
+//    are fine: every hole clears the antenna keep-out on board v2.
 //
 //  HOW TO USE
 //    1. part = "base" / "lid" / "spacers", F6, export STL each.
@@ -19,7 +19,7 @@
 //       modeled (logo up -- flip in the slicer if you prefer it on the
 //       bed), spacers standing. No supports needed anywhere.
 //    3. Assemble: board onto standoffs -> spacers over the holes ->
-//       lid on -> 4x M3x20 (nylon at H1).
+//       lid on -> 4x M3x20.
 //
 //  *** VERIFY *** fit values against the real CNR25M / CNR9F / Pico.
 // ================================================================
@@ -49,7 +49,7 @@ gap_b   = 0.5;
 standoff_h = 4;         // clears bottom-side U1 (~1.8) + D-sub tails (~2.5)
 fillet  = 2;
 
-/* [Screws -- M3x20 self-tapping; NYLON at mount[0]] */
+/* [Screws -- M3x20 self-tapping] */
 pilot_d  = 2.5;         // self-tap pilot in the standoffs
 pilot_depth = 5.5;      // stays 0.5 short of breaking through the floor
 m3_free  = 3.4;         // clearance bore (lid + spacers)
@@ -58,7 +58,7 @@ spacer_r = 3.4;         // spacer tube outer radius
 mstand_r = 3.4;         // floor standoff radius
 
 /* [Board mount holes -- x from LEFT edge, y from TOP edge]
-   H1 (NYLON, antenna side), H4 flanks; H2, H3 bottom corners */
+   H1, H4 flanks under the DB25; H2, H3 bottom corners */
 mount = [ [7.4, 16.08], [42.9, 16.08], [5.0, 50.5], [45.3, 50.5] ];
 
 /* [Connector cutouts -- Winford panel dims + 1mm clearance]
