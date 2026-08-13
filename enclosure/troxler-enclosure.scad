@@ -9,7 +9,7 @@
 //                lid and the PCB so the screws clamp the whole stack.
 //
 //  SCREWS: 4x M3 x 20 self-tapping (pan head) -- a standard length.
-//    stack: lid 2 (head recessed) + spacer 13 + PCB 1.6 + 5.4 thread
+//    stack: 1mm lid shoulder + spacer 13 + PCB 1.6 + 4.4 thread
 //    engagement in the standoff pilot (5.5 available). All-metal screws
 //    are fine: every hole clears the antenna keep-out on board v2.
 //
@@ -41,7 +41,7 @@ usb_y        = 31.38;   // USB position from the TOP (DB25) board edge
 /* [Shell] */
 wall    = 2;
 floor_t = 2;
-lid_t   = 2;
+lid_t   = 2.5;          // thick enough for a 1mm shoulder under the screw heads
 gap_l   = 0.5;          // antenna is fully on-board in v2d -- hug it
 gap_r   = 1.35;         // = USB overhang -> port face flush with inner wall
 gap_t   = 0.5;          // D-sub faces flush with board edges -> hug them
@@ -53,7 +53,7 @@ fillet  = 2;
 pilot_d  = 2.5;         // self-tap pilot in the standoffs
 pilot_depth = 5.5;      // stays 0.5 short of breaking through the floor
 m3_free  = 3.4;         // clearance bore (lid + spacers)
-head_d   = 6;  head_h = 2;
+head_d   = 6;  head_h = 1.5;  // recess depth < lid_t: heads sit ~0.9mm proud
 spacer_r = 3.4;         // spacer tube outer radius
 mstand_r = 3.4;         // floor standoff radius
 
@@ -172,13 +172,15 @@ if(part == "base" || part == "both") base();
 if(part == "lid")     lid();
 if(part == "spacers") spacers();
 if(part == "both"){
-    // spacers shown assembled on the board plane
+    // spacers shown assembled on the board plane (solid so F6 shows them)
     for(m = mount)
-        translate([bx0+m[0], by0+m[1], brdTopZ]) %spacer();
+        translate([bx0+m[0], by0+m[1], brdTopZ]) spacer();
     translate([0, 0, baseH + 14]) lid();
+    echo("NOTE: part=\"both\" is a preview. Export STLs from base/lid/spacers.");
 }
 
 echo(str("Outer box: ", outX, " x ", outY, " x ", baseH+lid_t, " mm"));
 echo(str("Cavity:    ", inX,  " x ", inY,  " x ", inZ, " mm"));
-echo(str("Screws: 4x M3x20 pan head (engagement ",
-         20 - lid_clear - board_t, "mm of ", pilot_depth, "mm pilot)"));
+echo(str("Screws: 4x M3x20 pan head (shoulder ", lid_t - head_h,
+         "mm, engagement ", 20 - (lid_t - head_h) - lid_clear - board_t,
+         "mm of ", pilot_depth, "mm pilot)"));

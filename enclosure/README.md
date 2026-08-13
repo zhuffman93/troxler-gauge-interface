@@ -1,6 +1,6 @@
 # Enclosure
 
-Three-piece printed case for the v2 board. One OpenSCAD file, `troxler-enclosure.scad`, generates all parts. Outer size: 58.35 x 60.5 x 22.6 mm.
+Three-piece printed case for the v2 board. One OpenSCAD file, `troxler-enclosure.scad`, generates all parts. Outer size: 58.35 x 60.5 x 23.1 mm.
 
 ## Parts
 
@@ -23,7 +23,7 @@ Do not mirror the lid in the slicer. The screw pattern is not symmetric. A mirro
 1. Put the board on the floor standoffs.
 2. Put one spacer over each mounting hole.
 3. Put the lid on.
-4. Install four M3 x 20 pan head self-tapping screws.
+4. Install four M3 x 20 pan head self-tapping screws. The heads sit about 1 mm proud of the lid.
 
 The compile output shows the screw math. If you change `lid_clear`, check the echo line for the new screw length.
 
