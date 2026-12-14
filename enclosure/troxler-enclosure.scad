@@ -89,11 +89,15 @@ outY = inY + 2*wall;
 baseH   = floor_t + inZ;
 brdZ    = floor_t + standoff_h;
 brdTopZ = brdZ + board_t;
-bx0 = wall + gap_l;              // board top-left corner in box coords
+// Board coords are KiCad style: x from the LEFT edge, y DOWN from the TOP edge.
+// OpenSCAD y points UP, so x must run the other way or the box comes out as a
+// mirror image (USB opening on the wrong side). bx() does that flip: always
+// place board features with bx(x) and by0 + y.
+function bx(x) = wall + gap_r + board_x - x;
 by0 = wall + gap_t;
-bcx = bx0 + board_x/2;           // board center X (cutouts center on the BOARD)
+bcx = bx(board_x/2);             // board center X (cutouts center on the BOARD)
 // hole-pattern center -- logo centers on the 4 screws, not the lid
-hpc = [bx0 + (mount[0][0]+mount[1][0]+mount[2][0]+mount[3][0])/4,
+hpc = [bx((mount[0][0]+mount[1][0]+mount[2][0]+mount[3][0])/4),
        by0 + (mount[0][1]+mount[1][1]+mount[2][1]+mount[3][1])/4];
 
 module rrect(x, y, z, r){
@@ -101,7 +105,7 @@ module rrect(x, y, z, r){
 }
 
 // ---------------- BASE ----------------
-module base(){
+module base_shell(){
     difference(){
         rrect(outX, outY, baseH, fillet);
         translate([wall, wall, floor_t])
@@ -112,18 +116,29 @@ module base(){
         // DB9 slot -- bottom (+Y) wall
         translate([bcx - db9_w/2, outY-wall-0.5, brdTopZ + db9_bot])
             cube([db9_w, wall+1, baseH]);
-        // USB slot -- RIGHT (+X) wall; port face flush with inner wall
-        translate([outX-wall-0.5, by0 + usb_y - usb_w/2, brdTopZ + usb_bot])
+        // USB slot -- board RIGHT edge = box -X wall (see bx()); port face
+        // flush with inner wall
+        translate([-0.5, by0 + usb_y - usb_w/2, brdTopZ + usb_bot])
             cube([wall+1, usb_w, baseH]);
     }
-    // floor standoffs under the board mount holes (self-tap pilots)
-    for(m = mount)
-        translate([bx0+m[0], by0+m[1], floor_t])
-        difference(){
-            cylinder(r=mstand_r, h=standoff_h);
-            translate([0,0,standoff_h-pilot_depth])
-                cylinder(d=pilot_d, h=pilot_depth+0.1);
+}
+
+module base(){
+    // Pilots are cut last, from the whole base: they are deeper than the
+    // standoffs are tall, so they must continue into the floor.
+    difference(){
+        union(){
+            base_shell();
+            // floor standoffs under the board mount holes
+            for(m = mount)
+                translate([bx(m[0]), by0+m[1], floor_t])
+                    cylinder(r=mstand_r, h=standoff_h);
         }
+        // self-tap pilots
+        for(m = mount)
+            translate([bx(m[0]), by0+m[1], brdZ-pilot_depth])
+                cylinder(d=pilot_d, h=pilot_depth+0.1);
+    }
 }
 
 // centered, scaled 2D logo outline (from generated polygon file)
@@ -139,13 +154,13 @@ module lid(){
         difference(){
             rrect(outX, outY, lid_t, fillet);
             for(m = mount){
-                translate([bx0+m[0], by0+m[1], -0.1])
+                translate([bx(m[0]), by0+m[1], -0.1])
                     cylinder(d=m3_free, h=lid_t+0.2);
-                translate([bx0+m[0], by0+m[1], lid_t-head_h])
+                translate([bx(m[0]), by0+m[1], lid_t-head_h])
                     cylinder(d=head_d, h=head_h+0.1);
             }
             if(led_pipe)
-                translate([bx0+led_x, by0+led_y, -0.1])
+                translate([bx(led_x), by0+led_y, -0.1])
                     cylinder(d=led_pipe_d, h=lid_t+0.2);
         }
         // raised ZQC logo, right-reading, centered on the screw pattern
@@ -174,7 +189,7 @@ if(part == "spacers") spacers();
 if(part == "both"){
     // spacers shown assembled on the board plane (solid so F6 shows them)
     for(m = mount)
-        translate([bx0+m[0], by0+m[1], brdTopZ]) spacer();
+        translate([bx(m[0]), by0+m[1], brdTopZ]) spacer();
     translate([0, 0, baseH + 14]) lid();
     echo("NOTE: part=\"both\" is a preview. Export STLs from base/lid/spacers.");
 }
