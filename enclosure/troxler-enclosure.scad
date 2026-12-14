@@ -101,7 +101,7 @@ module rrect(x, y, z, r){
 }
 
 // ---------------- BASE ----------------
-module base(){
+module base_shell(){
     difference(){
         rrect(outX, outY, baseH, fillet);
         translate([wall, wall, floor_t])
@@ -116,14 +116,24 @@ module base(){
         translate([outX-wall-0.5, by0 + usb_y - usb_w/2, brdTopZ + usb_bot])
             cube([wall+1, usb_w, baseH]);
     }
-    // floor standoffs under the board mount holes (self-tap pilots)
-    for(m = mount)
-        translate([bx0+m[0], by0+m[1], floor_t])
-        difference(){
-            cylinder(r=mstand_r, h=standoff_h);
-            translate([0,0,standoff_h-pilot_depth])
-                cylinder(d=pilot_d, h=pilot_depth+0.1);
+}
+
+module base(){
+    // Pilots are cut last, from the whole base: they are deeper than the
+    // standoffs are tall, so they must continue into the floor.
+    difference(){
+        union(){
+            base_shell();
+            // floor standoffs under the board mount holes
+            for(m = mount)
+                translate([bx0+m[0], by0+m[1], floor_t])
+                    cylinder(r=mstand_r, h=standoff_h);
         }
+        // self-tap pilots
+        for(m = mount)
+            translate([bx0+m[0], by0+m[1], brdZ-pilot_depth])
+                cylinder(d=pilot_d, h=pilot_depth+0.1);
+    }
 }
 
 // centered, scaled 2D logo outline (from generated polygon file)
