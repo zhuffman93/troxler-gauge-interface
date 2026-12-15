@@ -11,15 +11,14 @@ KiCad 10 project for the interface board.
 - Four M3 mounting holes (H1 to H4). The enclosure screws pass through these holes.
 - The board gets power from the Pico USB port only.
 
-Board v1 (62 x 72 mm) is preserved at the git tag `pcb-v1`.
+## Earlier revisions
 
-## Board v2: do not fit U1
+This repository keeps only the current board. Do not use boards marked v1 or v2:
 
-Boards marked "v2" on the top silkscreen have a mirrored MAX3232 footprint. The part went to the bottom face by a change of layer names only, so KiCad did not mirror the pads. No orientation of a real MAX3232 fits. A soldered part connects 3.3 V and ground to the wrong pins.
+- v1 (62 x 72 mm) is too large to fit behind the gauge. It has the same circuit as v2.1. It was the prototype for the firmware tests.
+- v2 has a mirrored MAX3232 footprint. The part went to the bottom face by a change of layer names only, so KiCad did not mirror the pads. No orientation of a real MAX3232 fits. A soldered part connects 3.3 V and ground to the wrong pins. v2.1 corrects the footprint. The netlist did not change.
 
-Board v2.1 corrects this. U1 and C1 to C5 are the library footprints, flipped to the bottom face by KiCad. C1, C2 and C4 are mirrored to match U1, and the MAX3232 nets are re-routed. The netlist did not change. It is the same as on board v1.
-
-The DRC check "Footprint doesn't match copy in library" is off in this project because J1, J2 and A1 have intentional changes. That check finds this type of error.
+The DRC check "Footprint doesn't match copy in library" is on. It finds footprints that are mirrored or changed by mistake. J1, J2 and A1 have intentional changes, so their three warnings are excluded. Do not exclude a warning for a different footprint before you know its cause.
 
 ## Fabrication outputs
 

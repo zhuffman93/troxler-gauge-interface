@@ -1,6 +1,6 @@
 # Enclosure
 
-Two-piece printed case for the v2 board, plus an optional stand. One OpenSCAD file, `troxler-enclosure.scad`, generates all parts. Outer size: 58.35 x 57.34 x 23.1 mm.
+Two-piece printed case for board v2.1, plus an optional stand. One OpenSCAD file, `troxler-enclosure.scad`, generates all parts. Outer size: 58.35 x 57.34 x 23.1 mm.
 
 ## Parts
 
