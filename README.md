@@ -12,7 +12,7 @@ A network interface kit for the Troxler 3241-C asphalt content gauge. The gauge 
 
 - Firmware: v1.0.0 released and tested against a real gauge.
 - Board: v1 (62 x 72 mm) assembled and tested. Board v2 (52.5 x 55.5 mm) is routed, checked, and ready for fabrication.
-- Enclosure: three-piece printed design, modeled and ready. The final fit check waits for v2 boards.
+- Enclosure: two-piece printed design with an optional stand. The base and lid are printed (PETG-GF) and fit-checked on the board. The stand still needs its height measured on a gauge.
 
 ## Repository layout
 
