@@ -297,6 +297,12 @@ def _render_table(all_sessions, available_ids=None):
             else:
                 chk = ""
 
+        if stype not in ("result", "calibration"):
+            # A printout that is not a result or a calibration (stat test,
+            # drift test, a header with no data). Its text is stored too.
+            badge = '<span class="badge badge-cal">Printout</span>'
+            detail = s.get("note", "")
+
         gauge_ts = f"{date} {time_}".strip()
         logged_line = f'<br><span style="font-size:0.72rem;color:#999">{logged}</span>' if logged else ""
         rows += (
@@ -641,28 +647,40 @@ EXPORT_HTML = """\
 
 @app.route("/api/debug/raw")
 async def api_debug_raw(request):
-    """Dump raw captured text and block ID diagnostics."""
+    """Capture diagnostics and the stored text of the newest printouts."""
     import uos
+    import utime
     m = _main
     available = {b["id"] for b in m._raw_blocks}
     all_files = uos.listdir("/")
     bin_files = [f for f in all_files if f.startswith("raw_") and f.endswith(".bin")]
+    last = getattr(m, "rx_last_ms", None)
+    if last is None:
+        ago = "no byte yet"
+    else:
+        ago = "{} s ago".format(utime.ticks_diff(utime.ticks_ms(), last) // 1000)
     lines = [
+        "bytes from gauge since start: {}".format(getattr(m, "rx_bytes", "?")),
+        "last byte from gauge: " + ago,
+        "capture errors: {} {}".format(getattr(m, "capture_errors", "?"),
+                                       getattr(m, "last_error", "")),
+        "",
         "raw_blocks IDs in memory: " + repr(sorted(available)),
         "raw_*.bin files on flash: " + repr(sorted(bin_files)),
         "all flash files: " + repr(sorted(all_files)),
         "",
     ]
-    for i, s in enumerate(_sessions):
-        raw = s.get("raw", "")
+    first = max(0, len(_sessions) - 10)   # newest 10 only: keeps the reply small
+    for i in range(first, len(_sessions)):
+        s = _sessions[i]
         bid = s.get("block_id", "?")
         has = str(bid).isdigit() and int(bid) in available
+        raw = m.get_raw_block(int(bid)) if has else s.get("raw_bytes")
         lines.append("=== session {} type={} block_id={} has_raw={} ===".format(
             i, s.get("type", "?"), bid, has))
         lines.append(repr(raw))
         lines.append("")
-    body = "\n".join(lines) if lines else "No sessions in memory."
-    return Response(body, headers={"Content-Type": "text/plain"})
+    return Response("\n".join(lines), headers={"Content-Type": "text/plain"})
 
 
 @app.route("/api/export/selected")

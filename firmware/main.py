@@ -1,3 +1,4 @@
+import gc
 import json
 import uasyncio as asyncio
 import network
@@ -17,8 +18,11 @@ uart = UART(0, baudrate=_baud, tx=Pin(0), rx=Pin(1),
 # Bytes are forwarded in real-time as they arrive from the gauge.
 # Handshake lines are looped at the DB9 connector; the printer sees a
 # normal RS-232 connection identical to a direct gauge hookup.
+# The gauge sends 8 data bits, no parity and 2 stop bits (Troxler manual,
+# Appendix B). Send the same format. A printer that is set for 1 stop bit
+# accepts it too.
 printer_uart = UART(1, baudrate=_baud, tx=Pin(4), rx=Pin(5),
-                    bits=8, parity=None, stop=1)
+                    bits=8, parity=None, stop=2)
 
 sessions = []   # parsed measurement results, newest last
 MAX_SESSIONS = 50
@@ -28,6 +32,12 @@ MAX_RAW_BLOCKS = 50
 _raw_blocks = []   # [{"id": int}, ...] newest last
 _next_block_id = 0
 log_full = False   # set True when a flash write fails due to no space
+
+# Capture diagnostics, shown by /api/debug/raw
+rx_bytes = 0          # bytes received from the gauge since start
+rx_last_ms = None     # ticks_ms() of the last byte. None: no byte yet
+capture_errors = 0    # errors caught in the capture code
+last_error = ""
 
 _led = Pin("LED", Pin.OUT)
 
@@ -157,6 +167,7 @@ def load_raw_blocks():
 
 
 def save_raw_block(block_id, raw_bytes):
+    """Write one printout to flash. Returns True if the file is on flash."""
     try:
         with open(_raw_block_path(block_id), "wb") as f:
             f.write(raw_bytes)
@@ -167,8 +178,10 @@ def save_raw_block(block_id, raw_bytes):
                 uos.remove(_raw_block_path(old["id"]))
             except OSError:
                 pass
+        return True
     except Exception as e:
         print("raw block save error:", e)
+        return False
 
 
 def get_raw_block(block_id):
@@ -238,6 +251,10 @@ def try_connect_wifi(timeout_s=20):
 # ---------------------------------------------------------------------------
 # Parsing
 # ---------------------------------------------------------------------------
+# The gauge has several printouts (calibration data, project data, auto-print
+# results, stat test, drift test) and their lines change with the gauge
+# settings. So the parser matches on labels, never on line positions, and a
+# printout is classified by what it contains, not by how it ends.
 
 def _extract(line, key):
     if key in line:
@@ -245,10 +262,51 @@ def _extract(line, key):
     return None
 
 
+def _first_word(text):
+    parts = text.split()
+    return parts[0] if parts else ""
+
+
+def _squash(line):
+    """Upper case, no spaces: label spacing and case do not matter."""
+    return line.upper().replace(" ", "")
+
+
+def _pct_asphalt(line):
+    """The value after a %Asphalt label on this line, or None if no label."""
+    u = line.upper()
+    n = 8
+    i = u.find("%ASPHALT")
+    if i < 0:
+        n = 9
+        i = u.find("% ASPHALT")
+    if i < 0:
+        return None
+    return _first_word(line[i + n:].lstrip(" :="))
+
+
+_CAL_MARKS = ("CALIBRATIONCONSTANTS", "CALIBRATIONDATE", "CALIBRATIONNUMBER", "MIXID:")
+
+
+def _flags(lines):
+    """Return (has a %Asphalt value, has result lines, has calibration lines)."""
+    pct = res = cal = False
+    for line in lines:
+        u = _squash(line)
+        if "%ASPHALT" in u:
+            pct = True
+        if "SAMPLE#" in u or u.startswith("COUNTS:"):
+            res = True
+        for mark in _CAL_MARKS:
+            if mark in u:
+                cal = True
+    return pct, res or pct, cal
+
+
 def parse_calibration(lines):
     data = {"type": "calibration"}
     for line in lines:
-        if "Serial Number:" in line:
+        if "Serial Number:" in line and "serial_number" not in data:
             parts = line.split("Serial Number:", 1)[1].split()
             if parts:
                 data["serial_number"] = parts[0]
@@ -266,15 +324,17 @@ def parse_calibration(lines):
             ("Weight:", "weight"),
             ("A1:", "a1"), ("A2:", "a2"), ("A3:", "a3"),
         ]:
-            v = _extract(line, key)
-            if v is not None:
-                data[field] = v
+            # The first match wins: a result that follows in the same
+            # printout must not overwrite the calibration values.
+            if field not in data:
+                v = _extract(line, key)
+                if v is not None:
+                    data[field] = _first_word(v) if field == "weight" else v
     return data
 
 
 def parse_result(lines):
     data = {"type": "result"}
-    prev_was_sample = False
     for line in lines:
         if "Serial Number:" in line:
             parts = line.split("Serial Number:", 1)[1].split()
@@ -289,20 +349,30 @@ def parse_result(lines):
 
         if "Sample #" in line:
             data["sample_number"] = line.split("Sample #", 1)[1].strip()
-            prev_was_sample = True
             continue
 
-        if prev_was_sample:
+        # Time line, for example "8:10 AM      7/01/26". It is the only
+        # line that starts with a clock time.
+        if "gauge_time" not in data:
             parts = line.split()
-            if len(parts) >= 3:
-                data["gauge_time"] = parts[0] + " " + parts[1]
-                data["gauge_date"] = parts[2]
-            prev_was_sample = False
-            continue
+            if parts and parts[0][:1].isdigit() and ":" in parts[0]:
+                if len(parts) > 1 and parts[1].upper() in ("AM", "PM"):
+                    data["gauge_time"] = parts[0] + " " + parts[1]
+                    rest = parts[2:]
+                else:
+                    data["gauge_time"] = parts[0]
+                    rest = parts[1:]
+                for p in rest:
+                    if "/" in p:
+                        data["gauge_date"] = p
+                        break
+                continue
 
+        # A result has Weight and Background on one line. A calibration has
+        # a Weight line of its own, which is not the sample weight.
         if "Weight:" in line and "Background:" in line:
-            data["weight"] = line.split("Weight:", 1)[1].split()[0]
-            data["background"] = line.split("Background:", 1)[1].strip()
+            data["weight"] = _first_word(line.split("Weight:", 1)[1])
+            data["background"] = _first_word(line.split("Background:", 1)[1])
 
         v = _extract(line, "Calib#")
         if v is not None:
@@ -312,9 +382,12 @@ def parse_result(lines):
         if v is not None:
             data["count_time"] = v
 
-        if "Counts:" in line and "%Asphalt:" in line:
-            data["counts"] = line.split("Counts:", 1)[1].split()[0]
-            data["pct_asphalt"] = line.split("%Asphalt:", 1)[1].strip()
+        if "Counts:" in line:
+            data["counts"] = _first_word(line.split("Counts:", 1)[1])
+
+        v = _pct_asphalt(line)
+        if v is not None:
+            data["pct_asphalt"] = v
 
     return data
 
@@ -328,95 +401,217 @@ def _utc_now():
     )
 
 
-def parse_block(lines, raw_bytes, ends_with_dashes):
-    if ends_with_dashes:
-        result = parse_result(lines)
-    else:
-        result = parse_calibration(lines)
-    result["raw"] = "\n".join(lines)
-    result["raw_bytes"] = raw_bytes
-    return result
+# ---------------------------------------------------------------------------
+# Logging a captured printout
+# ---------------------------------------------------------------------------
+
+# Project header from the print job in progress. A project printout has one
+# header and then many samples. Each sample becomes a row of its own, and it
+# gets the project number from this header. The header is used only for
+# samples that follow at once (CTX_MAX_MS), never for a later test.
+_ctx = {}
+_ctx_ms = 0
+CTX_MAX_MS = 15000
+
+
+def _store(row, bid, saved, raw_bytes):
+    row["logged_date"], row["logged_time"] = _utc_now()
+    row["block_id"] = bid
+    if not saved:
+        row["raw_bytes"] = raw_bytes   # flash is full: keep the text in RAM
+    sessions.append(row)
+    if len(sessions) > MAX_SESSIONS:
+        sessions.pop(0)
+    append_log(row)
+
+
+def log_block(lines, raw_bytes, dashed):
+    """File one captured printout.
+
+    A printout can hold a calibration, a result, both, or neither. Nothing
+    is dropped: a printout that is not a calibration or a result is filed
+    as type "other", and its text stays available for a reprint.
+    """
+    global _ctx, _ctx_ms, capture_errors, last_error
+    import utime
+    if not lines:
+        return
+    # The text goes to flash first. It is safe even if the parser fails.
+    bid = _alloc_block_id()
+    saved = save_raw_block(bid, raw_bytes)
+    now = utime.ticks_ms()
+    note = lines[0].strip("* ")[:40].replace("&", "&amp;").replace("<", "&lt;")
+    rows = []
+    try:
+        pct, res, cal = _flags(lines)
+        is_result = pct or (dashed and res)
+        if cal:
+            rows.append(parse_calibration(lines))
+
+        row = parse_result(lines)
+        if row.get("project_number"):
+            _ctx = {"project_number": row["project_number"]}
+            if row.get("serial_number"):
+                _ctx["serial_number"] = row["serial_number"]
+            _ctx_ms = now
+        elif is_result and _ctx and utime.ticks_diff(now, _ctx_ms) < CTX_MAX_MS:
+            for k in _ctx:
+                if not row.get(k):
+                    row[k] = _ctx[k]
+            _ctx_ms = now
+
+        if is_result:
+            rows.append(row)
+        elif not cal:
+            row["type"] = "other"
+            row["note"] = note
+            rows.append(row)
+    except Exception as e:
+        # A printout the parser cannot read still gets a row on the dashboard.
+        capture_errors += 1
+        last_error = "parse: " + repr(e)
+        print("capture error:", last_error)
+        if not rows:
+            rows = [{"type": "other", "note": note}]
+
+    for row in rows:
+        _store(row, bid, saved, raw_bytes)
 
 
 # ---------------------------------------------------------------------------
 # UART capture loop
 # ---------------------------------------------------------------------------
 
+BLOCK_TIMEOUT_MS = 3000   # this much silence ends a printout
+MAX_LINE = 200            # a longer run with no line end is cut into a line
+MAX_BLOCK = 4096          # a longer printout is filed in parts (RAM limit)
+
+
+def _text(raw_line):
+    """Printable ASCII only. A noise byte becomes "?" and cannot stop the capture."""
+    return "".join([chr(b) if 32 <= b < 127 else (" " if b == 9 else "?")
+                    for b in raw_line]).strip()
+
+
+def _is_rule(text, ch):
+    """True for a line that is only the character ch (spaces allowed)."""
+    t = text.replace(" ", "")
+    return len(t) > 4 and t == ch * len(t)
+
+
+def _has_alnum(text):
+    for c in text:
+        if c.isalpha() or c.isdigit():
+            return True
+    return False
+
+
+def _finish(lines, raw, dashed):
+    """Log a printout. An error here must not stop the capture loop."""
+    global capture_errors, last_error
+    try:
+        log_block(lines, raw, dashed)
+    except Exception as e:
+        capture_errors += 1
+        last_error = "log: " + repr(e)
+        print("capture error:", last_error)
+    gc.collect()
+
+
 async def capture_loop():
+    global rx_bytes, rx_last_ms, capture_errors, last_error
     import utime
-    buf = b""
-    block_lines = []
-    block_raw = b""
+    buf = b""           # bytes with no line end yet
+    lines = []          # text lines of the open printout
+    raw = b""           # the open printout exactly as received
     in_block = False
-    last_data_ms = 0
-    # Calibrations have no definitive end marker, so flush after this many
-    # milliseconds of serial silence following the last received byte.
-    BLOCK_TIMEOUT_MS = 3000
+    after_stars = False  # the last line with text in the printout was a star line
+    skip_lf = False     # the last read ended with CR: drop a LF that follows
+    last_ms = utime.ticks_ms()
 
     while True:
-        now = utime.ticks_ms()
+        try:
+            got = uart.read() if uart.any() else None
+            if got:
+                printer_uart.write(got)   # pass-through first, always
+                rx_bytes += len(got)
+                last_ms = rx_last_ms = utime.ticks_ms()
+                if skip_lf and got[:1] == b"\n":
+                    got = got[1:]
+                skip_lf = got[-1:] == b"\r"
+                # CR+LF, bare CR and bare LF all end a line.
+                buf += got.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
 
-        # Timeout flush — calibration blocks have no definitive end marker;
-        # close the block after 3 s of serial silence.
-        if in_block and block_lines and utime.ticks_diff(now, last_data_ms) > BLOCK_TIMEOUT_MS:
-            parsed = parse_block(block_lines, block_raw, ends_with_dashes=False)
-            parsed["logged_date"], parsed["logged_time"] = _utc_now()
-            bid = _alloc_block_id()
-            parsed["block_id"] = bid
-            save_raw_block(bid, block_raw)
-            sessions.append(parsed)
-            if len(sessions) > MAX_SESSIONS:
-                sessions.pop(0)
-            append_log(parsed)
-            block_lines = []
-            block_raw = b""
-            in_block = False
+            quiet = utime.ticks_diff(utime.ticks_ms(), last_ms) > BLOCK_TIMEOUT_MS
+            while True:
+                i = buf.find(b"\n")
+                if i >= 0:
+                    raw_line = buf[:i]
+                    buf = buf[i + 1:]
+                elif buf and (quiet or len(buf) > MAX_LINE):
+                    raw_line = buf       # last line with no line end
+                    buf = b""
+                else:
+                    break
 
-        if uart.any():
-            chunk = uart.read()
-            printer_uart.write(chunk)  # real-time pass-through to dot-matrix
-            buf += chunk
-            last_data_ms = utime.ticks_ms()
-            # Normalize CR+LF and bare CR to LF so the parser works
-            # regardless of which line ending the gauge uses.
-            buf = buf.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                text = _text(raw_line)
+                stars = _is_rule(text, "*")
+                dashes = _is_rule(text, "-")
 
-            while b"\n" in buf:
-                raw_line, buf = buf.split(b"\n", 1)
-                line = raw_line.decode("ascii", "replace").strip()
+                if not in_block:
+                    # Any text starts a printout. A printout does not have
+                    # to start with a row of stars.
+                    if dashes or not (stars or _has_alnum(text)):
+                        continue
+                    in_block = True
+                    after_stars = False
+                    lines = []
+                    raw = b""
+                elif stars and after_stars and lines:
+                    # Two star lines in a row: the first one closed a
+                    # printout and this one starts the next (a print job
+                    # with several calibrations, or a result header that
+                    # follows a calibration).
+                    _finish(lines, raw, False)
+                    lines = []
+                    raw = b""
 
-                is_stars  = len(line) > 4 and line.startswith("*") and set(line) <= {"*"}
-                is_dashes = len(line) > 4 and line.startswith("-") and set(line) <= {"-"}
+                raw += raw_line + b"\r\n"
+                if dashes:
+                    after_stars = False
+                    # A dash line ends one sample record. In other printouts
+                    # (stat test) it is only a separator, so go on.
+                    if _flags(lines)[1]:
+                        _finish(lines, raw, True)
+                        lines = []
+                        raw = b""
+                        in_block = False
+                elif stars:
+                    after_stars = True
+                elif text:
+                    after_stars = False
+                    lines.append(text)
 
-                if is_stars:
-                    if not in_block:
-                        # First star line — start of a new block
-                        in_block = True
-                        block_raw = raw_line + b"\r\n"
-                    else:
-                        # Additional star line — section separator within the
-                        # same print job; keep accumulating.
-                        block_raw += raw_line + b"\r\n"
-
-                elif is_dashes and in_block:
-                    # Dash line is the definitive result terminator — close now.
-                    block_raw += raw_line + b"\r\n"
-                    parsed = parse_block(block_lines, block_raw, ends_with_dashes=True)
-                    parsed["logged_date"], parsed["logged_time"] = _utc_now()
-                    bid = _alloc_block_id()
-                    parsed["block_id"] = bid
-                    save_raw_block(bid, block_raw)
-                    sessions.append(parsed)
-                    if len(sessions) > MAX_SESSIONS:
-                        sessions.pop(0)
-                    append_log(parsed)
-                    block_lines = []
-                    block_raw = b""
+                if in_block and len(raw) > MAX_BLOCK:
+                    _finish(lines, raw, False)
+                    lines = []
+                    raw = b""
                     in_block = False
 
-                elif in_block:
-                    block_lines.append(line)
-                    block_raw += raw_line + b"\r\n"
+            # No end marker: silence ends the printout.
+            if in_block and quiet:
+                _finish(lines, raw, False)
+                lines = []
+                raw = b""
+                in_block = False
+        except Exception as e:
+            capture_errors += 1
+            last_error = "loop: " + repr(e)
+            print("capture error:", last_error)
+            buf = b""
+            lines = []
+            raw = b""
+            in_block = False
 
         await asyncio.sleep_ms(50)
 
