@@ -1,43 +1,57 @@
 # Gauge serial protocol
 
-## Confirmed settings
+This document describes what the Troxler 3241-C sends to its printer port and how the firmware reads it. The serial settings and the print functions come from the Troxler manual (3241 Series, Edition 13). The sample printouts come from real gauges.
 
-- **Baud rate:** 1200
+## Serial settings
+
+- **Baud rate:** 1200 in the tests. The gauge can use 110, 300, 600, 1200, or 2400.
 - **Data bits:** 8
-- **Parity:** None
-- **Stop bits:** 1
-- **Flow control:** handshake lines are required. Short DB25 pins 4 and 5. Tie pins 6, 8, and 20 together.
-- **Line endings:** CRLF
+- **Parity:** none
+- **Stop bits:** 2. A receiver that is set for 1 stop bit also reads this data.
+- **Flow control:** DSR/DTR. The board connects the handshake pins to each other, so the gauge always sees a ready printer.
+- **Line endings:** the firmware accepts CR, LF, and CR+LF.
 - **Encoding:** plain ASCII, no printer control codes
+
+To change the baud rate on the gauge, press SHIFT and 9, then 6. Set the same value in `config.json` (`uart_baudrate`).
 
 ## Connector
 
-Gauge rear panel, DB25 port (female).
+The gauge has a DB25 port (female) on its rear panel.
 
-| DB25 pin | Signal |
-|----------|--------|
-| 2 | TD (gauge transmits) |
-| 3 | RD (gauge receives) |
-| 4 | RTS, short to pin 5 |
-| 5 | CTS, short to pin 4 |
-| 6 | DSR, tie to pins 8 and 20 |
-| 7 | GND |
-| 8 | DCD, tie to pins 6 and 20 |
-| 20 | DTR, tie to pins 6 and 8 |
+| DB25 pin | Signal on the gauge | On the board |
+|----------|---------------------|--------------|
+| 1 | Ground | not connected |
+| 2 | Tx (the gauge transmits) | to the MAX3232 receiver |
+| 3 | Rx (the gauge receives) | not connected |
+| 4 | RTS | connects to pin 5 |
+| 5 | CTS | connects to pin 4 |
+| 6 | DSR | connects to pins 8 and 20 |
+| 7 | Ground | ground |
+| 8 | DCD | connects to pins 6 and 20 |
+| 20 | DTR | connects to pins 6 and 8 |
 
-## Output format
+## When the gauge prints
 
-Each test print produces two blocks in sequence.
+The gauge sends data only when a print function starts:
 
-### Block 1: calibration header
+- **PRINT key, project data:** the stored samples of one project or of all projects.
+- **PRINT key, calibration data:** the data of a calibration.
+- **Auto-Print:** the result of each measurement, immediately after the count. Auto-Print is off until you set it to on. Press SHIFT and 5, then 2.
+- **Stat test and drift test:** the count data, if you select the printout after the test.
 
-Lines of `*` characters delimit the block. The gauge prints it when a test starts.
+If Auto-Print is off, a measurement sends nothing to the port. The dashboard then shows nothing for that measurement.
+
+## Printouts
+
+The company name and the serial number in these samples are placeholders.
+
+### Calibration
 
 ```
 ********************************
 TROXLER ELEC LABS  Model 3241C
 Serial Number: 1234      7/01/26
-         YOUR COMPANY
+          YOUR COMPANY
 *******************************
 Calibration Number: 50568/ 1
 Mix ID:    301
@@ -55,15 +69,15 @@ A3: 0.000000000
 *******************************
 ```
 
-### Block 2: measurement result
+The lines change with the calibration. A second gauge printed a `Fit Coeff= 0.999` line and no `Offset` line and no `Shift` line. Its count time line was `Count Time per Sample: 16`.
 
-The block starts with a line of `*` characters and ends with a line of `-` characters. It contains the result.
+### Result
 
 ```
 ********************************
 TROXLER ELEC LABS  Model 3241C
 Serial Number: 1234      7/01/26
-         YOUR COMPANY
+          YOUR COMPANY
 PROJECT NUMBER:         2021
 ********************************
 Sample #      0
@@ -75,14 +89,45 @@ Counts: 2895   %Asphalt:   4.57
 --------------------------------
 ```
 
+A line of `-` characters ends each sample.
+
+### Stat test
+
+The stat test printout has a title between two lines of `*` characters. Then it has the count time, the time and date, the serial number, and a table of 20 counts. A line of `-` characters follows the table. The average and the ratio follow that line. The drift test has a printout of its own.
+
+## How the firmware reads the printouts
+
+The printouts are not all the same, so the firmware uses these rules:
+
+- Each line of text belongs to a printout. The firmware does not drop a line.
+- A printout starts with the first line of text. That line does not have to be a line of `*` characters.
+- A printout ends after 3 seconds with no data.
+- A line of `-` characters ends a printout that has sample data. In other printouts, that line is only a separator.
+- Two lines of `*` characters, one after the other, end one printout and start the next printout.
+- The firmware divides a printout that is longer than 4096 bytes.
+
+The contents of a printout set its type:
+
+| Type | Contents | Dashboard label |
+|------|----------|-----------------|
+| result | a `%Asphalt` value, or sample lines and a line of `-` characters | Result |
+| calibration | calibration lines, for example `Calibration Number:` or `Mix ID:` | Calibration |
+| other | all other text, for example a stat test | Printout |
+
+A printout that has a calibration and a result gives two rows on the dashboard. The firmware keeps the text of each printout on flash for a reprint.
+
+A project printout can have one header and many samples. Each sample is one row. A sample with no header gets the project number from the header before it, if the two are less than 15 seconds apart.
+
 ## Parsed fields
 
-### Calibration header fields
+The firmware finds each value by its label. The position of the line does not matter.
 
-| Field | Key string |
-|-------|------------|
-| Serial number | `Serial Number:` first token after the colon |
-| Print date | `Serial Number:` second token after the colon |
+### Calibration fields
+
+| Field | Label |
+|-------|-------|
+| Serial number | `Serial Number:` first word after the label |
+| Print date | `Serial Number:` second word after the label |
 | Calibration number | `Calibration Number:` |
 | Mix ID | `Mix ID:` |
 | Number of samples | `Number of Samples:` |
@@ -94,22 +139,16 @@ Counts: 2895   %Asphalt:   4.57
 | Weight | `Weight:` |
 | A1 / A2 / A3 | `A1:` / `A2:` / `A3:` |
 
-### Measurement result fields
+### Result fields
 
-| Field | Key string | Notes |
-|-------|------------|-------|
+| Field | Label | Notes |
+|-------|-------|-------|
 | Project number | `PROJECT NUMBER:` | |
-| Sample number | `Sample #` | value is the rest of the line |
-| Time | line after `Sample #` | format "H:MM AM/PM" |
-| Date | same line as the time | format M/DD/YY |
-| Weight | `Weight:` | same line as Background |
-| Background | `Background:` | same line as Weight |
+| Sample number | `Sample #` | the rest of the line |
+| Time and date | none | the line that starts with a clock time, for example `8:10 AM` |
+| Weight | `Weight:` | on the same line as `Background:` |
+| Background | `Background:` | on the same line as `Weight:` |
 | Calibration number | `Calib#` | |
 | Count time | `Count Time:` | |
-| Counts | `Counts:` | same line as %Asphalt |
-| **%Asphalt** | `%Asphalt:` | **primary result, same line as Counts** |
-
-### Block type detection
-
-- A line of `*` characters is a block boundary. It starts or ends a calibration header. It also starts a result block.
-- A line of `-` characters ends a result block.
+| Counts | `Counts:` | |
+| **%Asphalt** | `%Asphalt:` | **the primary result.** `% Asphalt` is also accepted. |
