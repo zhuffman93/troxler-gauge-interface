@@ -1,6 +1,9 @@
 firmware/microdot.py is microdot v2.6.2
 https://github.com/miguelgrinberg/microdot
 
+The copy in this repository has no docstrings. The code is the same as in
+the original file. tools/strip_docstrings.py makes the copy.
+
 MIT License
 
 Copyright (c) 2019 Miguel Grinberg

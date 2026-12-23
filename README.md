@@ -22,6 +22,7 @@ The board does these tasks:
 - `hardware/` : KiCad project and connector datasheets
 - `enclosure/` : OpenSCAD model, STL files for the base and the lid, and the ZQC logo source
 - `docs/` : gauge protocol notes and wiring guide
+- `tools/` : script that makes the copy of the web framework for the Pico
 
 ## Bill of materials (one unit)
 
@@ -42,4 +43,4 @@ For a direct connection to the gauge, you also need two 4-40 socket cap screws a
 
 The firmware, the board design, and the enclosure design are free and open source under the MIT license. Copyright ZQC Testing. See `LICENSE`.
 
-`firmware/microdot.py` is microdot v2.6.2 by Miguel Grinberg. It also uses the MIT license. See `firmware/LICENSE-microdot.txt`.
+`firmware/microdot.py` is microdot v2.6.2 by Miguel Grinberg, without its docstrings. It also uses the MIT license. See `firmware/LICENSE-microdot.txt`.

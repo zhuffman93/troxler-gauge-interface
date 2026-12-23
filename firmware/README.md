@@ -19,12 +19,14 @@ Copy these eight files to the root of the Pico file system:
 - `dashboard.html` : the dashboard page
 - `settings.html` : the settings page
 - `captive_portal.py` : access point for the first WiFi setup
-- `microdot.py` : web framework (microdot v2.6.2)
+- `microdot.py` : web framework (microdot v2.6.2, without its docstrings)
 - `config.json` : your WiFi credentials and settings
 
 To make `config.json`, copy `config.example.json` and change the values.
 
 This folder and the release zip include `microdot.py`. You do not need a separate download. It is microdot v2.6.2 by Miguel Grinberg, under the MIT license. `LICENSE-microdot.txt` holds the license notice.
+
+This copy of `microdot.py` has no docstrings. The code is the same as in the original file. MicroPython then needs approximately 24 KB less memory at the start. To make this copy from a different microdot version, use `tools/strip_docstrings.py`.
 
 ## Copy the files with Thonny
 
@@ -54,6 +56,7 @@ A unit with firmware v1.0.0 has only `main.py` and `web.py` of these five files.
 A Pico W has little memory (RAM) for the firmware. The largest need is at the start, when MicroPython compiles `microdot.py`. For this reason:
 
 - The two pages are files and not text in `web.py`.
+- `microdot.py` has no docstrings.
 - The firmware keeps the newest 50 rows in memory as lines of text. All rows are in `readings.csv` on flash.
 - Each page goes to the browser in small parts.
 
