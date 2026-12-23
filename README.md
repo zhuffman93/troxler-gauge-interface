@@ -5,14 +5,14 @@ This repository holds a network interface kit by ZQC Testing for the Troxler 324
 The board does these tasks:
 
 - It reads the serial output from the gauge.
-- It stores each printout: results, calibrations, and other reports.
+- It stores each printout: results, calibrations, stat tests, drift tests, and other reports.
 - It shows the printouts on a web dashboard on the local network.
 - It lets a browser print them again or save them as a PDF file.
 - It sends every byte to the dot-matrix printer in real time.
 
 ## Status
 
-- Firmware: v1.0.0 is the current release. `firmware/` has newer code that reads more types of printouts. The newer code passes a simulator test and still needs a test on a gauge.
+- Firmware: v1.0.0 is the current release. `firmware/` has newer code that reads more types of printouts and uses less memory. The newer code passes tests on a PC and on MicroPython v1.28.0. It still needs a test on a gauge.
 - Board: v2.1 (52.5 x 55.5 mm) works in a complete unit with the enclosure. Do not use an earlier board (see `hardware/README.md`).
 - Enclosure: a printed base and lid (PETG-GF) fit the board. The optional stand still needs a height measurement on a gauge.
 

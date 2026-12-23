@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troxler 3241-C</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: sans-serif; background: #f4f4f4; color: #1a1a1a; }
+
+  header {
+    background: #1a3a5c;
+    color: #fff;
+    padding: 1rem 1.5rem;
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
+  }
+  header h1 { font-size: 1.1rem; font-weight: 600; }
+  header span { font-size: 0.85rem; opacity: 0.7; }
+
+  .container { padding: 1.5rem; max-width: 960px; margin: 0 auto; }
+
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.5rem;
+  }
+  .card {
+    background: #fff;
+    border-radius: 8px;
+    padding: 1rem;
+    border-left: 4px solid #1a3a5c;
+  }
+  .card .label { font-size: 0.75rem; color: #666; text-transform: uppercase; letter-spacing: 0.05em; }
+  .card .value { font-size: 1.6rem; font-weight: 700; color: #1a3a5c; margin-top: 0.2rem; }
+  .card.highlight { border-left-color: #1a3a5c; }
+  .card.highlight .value { color: #1a3a5c; }
+
+  .toolbar { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+  h2 { font-size: 0.9rem; font-weight: 600; color: #444; text-transform: uppercase; letter-spacing: 0.05em; }
+  .export { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; }
+  .print-sel-btn { padding: 0.4rem 0.9rem; background: #2a7a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; margin-left: auto; }
+  .print-sel-btn:disabled { background: #b0b0b0; cursor: default; }
+  .pdf-sel-btn { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+  .pdf-sel-btn:disabled { background: #b0b0b0; cursor: default; }
+
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
+  th { background: #1a3a5c; color: #fff; text-align: left; padding: 0.6rem 0.8rem; font-size: 0.8rem; font-weight: 500; }
+  td { padding: 0.6rem 0.8rem; font-size: 0.85rem; border-bottom: 1px solid #eee; vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #f9f9f9; }
+  tr.row-cal td { background: #f0f4f8; }
+  tr.row-cal:hover td { background: #e6ecf2; }
+
+  td.ac { font-weight: 700; color: #1a3a5c; }
+  td.calib { font-weight: 600; color: #1a3a5c; }
+
+  .badge {
+    display: inline-block;
+    padding: 0.2rem 0.5rem;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .badge-result { background: #1a3a5c; color: #fff; }
+  .badge-cal { background: #1a3a5c; color: #fff; }
+
+  .none { color: #999; font-style: italic; text-align: center; padding: 2rem; }
+  .refresh { font-size: 0.75rem; color: #999; margin-top: 1rem; }
+
+  .storage-bar-wrap { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+  .storage-label { font-size: 0.8rem; color: #555; white-space: nowrap; }
+  .storage-track { flex: 1; min-width: 120px; height: 8px; background: #e8e8e8; border-radius: 4px; overflow: hidden; }
+  .storage-fill { height: 100%; border-radius: 4px; background: #2a7a2a; transition: width 0.3s; }
+  .storage-fill.warn { background: #e07b00; }
+  .storage-fill.danger { background: #c0392b; }
+  .clear-btn { padding: 0.3rem 0.75rem; border: 1.5px solid #c0392b; border-radius: 5px; background: #fff; color: #c0392b; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .clear-btn:hover { background: #c0392b; color: #fff; }
+
+  .alert-banner { background: #c0392b; color: #fff; border-radius: 8px; padding: 0.85rem 1.1rem; margin-bottom: 1rem; font-size: 0.88rem; font-weight: 600; display: flex; align-items: center; gap: 0.75rem; }
+  .alert-banner a { color: #ffd5cc; text-decoration: underline; cursor: pointer; }
+
+  .print-row-btn { margin-top: 0.25rem; display: inline-block; padding: 0.15rem 0.5rem; border: 1.5px solid #1a3a5c; border-radius: 4px; background: #fff; color: #1a3a5c; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
+  .print-row-btn:hover { background: #1a3a5c; color: #fff; }
+  .print-row-btn:disabled { border-color: #ccc; color: #ccc; cursor: default; background: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Troxler <span id="h-model">3241-C</span> &mdash; Asphalt Content Gauge</h1>
+  <span id="h-company"></span>
+  <span id="h-serial" style="margin-left:0.5rem;opacity:0.6;font-size:0.8rem;"></span>
+  <a href="/settings" style="margin-left:auto;color:#9ab8d8;font-size:0.8rem;text-decoration:none;">Settings</a>
+</header>
+<div class="container">
+  <div id="d-alert"></div>
+  <div id="d-summary"></div>
+  <div id="d-storage"></div>
+  <div class="toolbar">
+    <h2>Activity log</h2>
+    <button class="print-sel-btn" id="print-sel-btn" disabled onclick="printSelected()">Print Selected</button>
+    <button class="pdf-sel-btn" id="pdf-sel-btn" disabled onclick="exportPDF()">Save as PDF</button>
+    <a class="export" href="/api/export">Download CSV</a>
+  </div>
+  <div id="d-table"></div>
+  <p class="refresh">Auto-refreshes every 30 seconds.</p>
+</div>
+<script>
+function loadAll() {
+  fetch('/api/dash/main').then(function(r){return r.json();}).then(function(d){
+    document.getElementById('h-model').textContent=d.model;
+    document.getElementById('h-company').textContent=d.company;
+    document.getElementById('h-serial').textContent=d.serial;
+    document.getElementById('d-alert').innerHTML=d.alert;
+    document.getElementById('d-summary').innerHTML=d.summary;
+    document.getElementById('d-storage').innerHTML=d.storage;
+    return fetch('/api/dash/table');
+  }).then(function(r){return r.text();}).then(function(html){
+    document.getElementById('d-table').innerHTML=html;
+  });
+}
+loadAll();
+setInterval(loadAll, 30000);
+
+function updatePrintBtn(){
+  var n=document.querySelectorAll('.row-select:checked').length;
+  var btn=document.getElementById('print-sel-btn');
+  var pdf=document.getElementById('pdf-sel-btn');
+  btn.disabled=n===0; pdf.disabled=n===0;
+  btn.textContent=n>0?'Print Selected ('+n+')':'Print Selected';
+  pdf.textContent=n>0?'Save as PDF ('+n+')':'Save as PDF';
+}
+function exportPDF(){
+  var ids=Array.from(document.querySelectorAll('.row-select:checked'))
+    .map(function(cb){return cb.dataset.id;}).join(',');
+  if(!ids) return;
+  window.open('/api/export/selected?ids='+ids,'_blank');
+}
+function printSelected(){
+  var ids=Array.from(document.querySelectorAll('.row-select:checked'))
+    .map(function(cb){return cb.dataset.id;}).join(',');
+  if(!ids) return;
+  _printIds(ids);
+}
+function printBlock(id){
+  _printIds(String(id));
+}
+function viewBlock(id){
+  window.open('/api/export/selected?ids='+id,'_blank');
+}
+function _printIds(ids){
+  var old=document.getElementById('_pf');
+  if(old) old.remove();
+  var f=document.createElement('iframe');
+  f.id='_pf';
+  f.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;border:none;visibility:hidden;';
+  f.src='/api/export/selected?ids='+ids;
+  document.body.appendChild(f);
+  f.onload=function(){f.contentWindow.focus();f.contentWindow.print();};
+}
+function clearLog(){
+  if(!confirm("Clear all stored readings from flash?\nThis cannot be undone.")) return;
+  fetch("/api/log/clear",{method:"POST"}).then(function(){loadAll();});
+}
+</script>
+</body>
+</html>

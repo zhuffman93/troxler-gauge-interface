@@ -30,190 +30,40 @@ def _storage_stats():
         return 0, 0, 0
 
 
+# A row in _sessions is one line of text. _main._csv_to_session() makes the
+# dict for it. Do that for one row at a time, never for the full list.
+
 def _all_sessions():
-    """All sessions newest first."""
+    """All rows (lines of text), newest first."""
     return list(reversed(_sessions))
 
 
 def _latest_result():
-    for s in reversed(_sessions):
-        if s.get("type") == "result":
-            return s
+    for line in reversed(_sessions):
+        if line.startswith("result,"):
+            return _main._csv_to_session(line)
     return None
 
 
-# Static shell — no runtime substitution, served as-is.
-# Dynamic content is loaded by JS via /api/dash/* endpoints.
-DASHBOARD_HTML = """\
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Troxler 3241-C</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: sans-serif; background: #f4f4f4; color: #1a1a1a; }
+# RAM is the scarce part of a Pico, so:
+# - The pages are files on flash (dashboard.html, settings.html), not text in
+#   this module. Text in the code stays in RAM all the time, and MicroPython
+#   needs several times its size while it compiles the module at the start.
+# - Each reply goes out in parts. The RAM gets fragmented when it holds many
+#   rows, and a reply that needs one block of 5 KB or more can then fail.
 
-  header {
-    background: #1a3a5c;
-    color: #fff;
-    padding: 1rem 1.5rem;
-    display: flex;
-    align-items: baseline;
-    gap: 1rem;
-  }
-  header h1 { font-size: 1.1rem; font-weight: 600; }
-  header span { font-size: 0.85rem; opacity: 0.7; }
+def _page(name):
+    """Send a page from its file on flash, in parts of 1 KB."""
+    try:
+        f = open(name, "rb")
+    except OSError:
+        return Response("The file " + name + " is not on the Pico. Copy it to the Pico with the other firmware files.",
+                        500, headers={"Content-Type": "text/plain"})
+    return Response(f, headers={"Content-Type": "text/html"})
 
-  .container { padding: 1.5rem; max-width: 960px; margin: 0 auto; }
 
-  .summary {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 1rem;
-    margin-bottom: 1.5rem;
-  }
-  .card {
-    background: #fff;
-    border-radius: 8px;
-    padding: 1rem;
-    border-left: 4px solid #1a3a5c;
-  }
-  .card .label { font-size: 0.75rem; color: #666; text-transform: uppercase; letter-spacing: 0.05em; }
-  .card .value { font-size: 1.6rem; font-weight: 700; color: #1a3a5c; margin-top: 0.2rem; }
-  .card.highlight { border-left-color: #1a3a5c; }
-  .card.highlight .value { color: #1a3a5c; }
-
-  .toolbar { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
-  h2 { font-size: 0.9rem; font-weight: 600; color: #444; text-transform: uppercase; letter-spacing: 0.05em; }
-  .export { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; text-decoration: none; border-radius: 5px; font-size: 0.8rem; }
-  .print-sel-btn { padding: 0.4rem 0.9rem; background: #2a7a2a; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; margin-left: auto; }
-  .print-sel-btn:disabled { background: #b0b0b0; cursor: default; }
-  .pdf-sel-btn { padding: 0.4rem 0.9rem; background: #1a3a5c; color: #fff; border: none; border-radius: 5px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
-  .pdf-sel-btn:disabled { background: #b0b0b0; cursor: default; }
-
-  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
-  th { background: #1a3a5c; color: #fff; text-align: left; padding: 0.6rem 0.8rem; font-size: 0.8rem; font-weight: 500; }
-  td { padding: 0.6rem 0.8rem; font-size: 0.85rem; border-bottom: 1px solid #eee; vertical-align: middle; }
-  tr:last-child td { border-bottom: none; }
-  tr:hover td { background: #f9f9f9; }
-  tr.row-cal td { background: #f0f4f8; }
-  tr.row-cal:hover td { background: #e6ecf2; }
-
-  td.ac { font-weight: 700; color: #1a3a5c; }
-  td.calib { font-weight: 600; color: #1a3a5c; }
-
-  .badge {
-    display: inline-block;
-    padding: 0.2rem 0.5rem;
-    border-radius: 4px;
-    font-size: 0.7rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-  .badge-result { background: #1a3a5c; color: #fff; }
-  .badge-cal { background: #1a3a5c; color: #fff; }
-
-  .none { color: #999; font-style: italic; text-align: center; padding: 2rem; }
-  .refresh { font-size: 0.75rem; color: #999; margin-top: 1rem; }
-
-  .storage-bar-wrap { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-  .storage-label { font-size: 0.8rem; color: #555; white-space: nowrap; }
-  .storage-track { flex: 1; min-width: 120px; height: 8px; background: #e8e8e8; border-radius: 4px; overflow: hidden; }
-  .storage-fill { height: 100%; border-radius: 4px; background: #2a7a2a; transition: width 0.3s; }
-  .storage-fill.warn { background: #e07b00; }
-  .storage-fill.danger { background: #c0392b; }
-  .clear-btn { padding: 0.3rem 0.75rem; border: 1.5px solid #c0392b; border-radius: 5px; background: #fff; color: #c0392b; font-size: 0.78rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  .clear-btn:hover { background: #c0392b; color: #fff; }
-
-  .alert-banner { background: #c0392b; color: #fff; border-radius: 8px; padding: 0.85rem 1.1rem; margin-bottom: 1rem; font-size: 0.88rem; font-weight: 600; display: flex; align-items: center; gap: 0.75rem; }
-  .alert-banner a { color: #ffd5cc; text-decoration: underline; cursor: pointer; }
-
-  .print-row-btn { margin-top: 0.25rem; display: inline-block; padding: 0.15rem 0.5rem; border: 1.5px solid #1a3a5c; border-radius: 4px; background: #fff; color: #1a3a5c; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
-  .print-row-btn:hover { background: #1a3a5c; color: #fff; }
-  .print-row-btn:disabled { border-color: #ccc; color: #ccc; cursor: default; background: #fff; }
-</style>
-</head>
-<body>
-<header>
-  <h1>Troxler <span id="h-model">3241-C</span> &mdash; Asphalt Content Gauge</h1>
-  <span id="h-company"></span>
-  <span id="h-serial" style="margin-left:0.5rem;opacity:0.6;font-size:0.8rem;"></span>
-  <a href="/settings" style="margin-left:auto;color:#9ab8d8;font-size:0.8rem;text-decoration:none;">Settings</a>
-</header>
-<div class="container">
-  <div id="d-alert"></div>
-  <div id="d-summary"></div>
-  <div id="d-storage"></div>
-  <div class="toolbar">
-    <h2>Activity log</h2>
-    <button class="print-sel-btn" id="print-sel-btn" disabled onclick="printSelected()">Print Selected</button>
-    <button class="pdf-sel-btn" id="pdf-sel-btn" disabled onclick="exportPDF()">Save as PDF</button>
-    <a class="export" href="/api/export">Download CSV</a>
-  </div>
-  <div id="d-table"></div>
-  <p class="refresh">Auto-refreshes every 30 seconds.</p>
-</div>
-<script>
-function loadAll() {
-  fetch('/api/dash/main').then(function(r){return r.json();}).then(function(d){
-    document.getElementById('h-model').textContent=d.model;
-    document.getElementById('h-company').textContent=d.company;
-    document.getElementById('h-serial').textContent=d.serial;
-    document.getElementById('d-alert').innerHTML=d.alert;
-    document.getElementById('d-summary').innerHTML=d.summary;
-    document.getElementById('d-storage').innerHTML=d.storage;
-    return fetch('/api/dash/table');
-  }).then(function(r){return r.text();}).then(function(html){
-    document.getElementById('d-table').innerHTML=html;
-  });
-}
-loadAll();
-setInterval(loadAll, 30000);
-
-function updatePrintBtn(){
-  var n=document.querySelectorAll('.row-select:checked').length;
-  var btn=document.getElementById('print-sel-btn');
-  var pdf=document.getElementById('pdf-sel-btn');
-  btn.disabled=n===0; pdf.disabled=n===0;
-  btn.textContent=n>0?'Print Selected ('+n+')':'Print Selected';
-  pdf.textContent=n>0?'Save as PDF ('+n+')':'Save as PDF';
-}
-function exportPDF(){
-  var ids=Array.from(document.querySelectorAll('.row-select:checked'))
-    .map(function(cb){return cb.dataset.id;}).join(',');
-  if(!ids) return;
-  window.open('/api/export/selected?ids='+ids,'_blank');
-}
-function printSelected(){
-  var ids=Array.from(document.querySelectorAll('.row-select:checked'))
-    .map(function(cb){return cb.dataset.id;}).join(',');
-  if(!ids) return;
-  _printIds(ids);
-}
-function printBlock(id){
-  _printIds(String(id));
-}
-function _printIds(ids){
-  var old=document.getElementById('_pf');
-  if(old) old.remove();
-  var f=document.createElement('iframe');
-  f.id='_pf';
-  f.style.cssText='position:fixed;top:0;left:0;width:1px;height:1px;border:none;visibility:hidden;';
-  f.src='/api/export/selected?ids='+ids;
-  document.body.appendChild(f);
-  f.onload=function(){f.contentWindow.focus();f.contentWindow.print();};
-}
-function clearLog(){
-  if(!confirm("Clear all stored readings from flash?\\nThis cannot be undone.")) return;
-  fetch("/api/log/clear",{method:"POST"}).then(function(){loadAll();});
-}
-</script>
-</body>
-</html>
-"""
+# dashboard.html is a static shell. Its script loads the data from the
+# /api/dash/* endpoints.
 
 
 def _render_summary(latest):
@@ -237,78 +87,111 @@ def _render_summary(latest):
     )
 
 
-def _render_table(all_sessions, available_ids=None):
-    if not all_sessions:
-        return '<p class="none">No activity yet &mdash; trigger a test or calibration print on the gauge.</p>'
+# Dashboard label of each printout type. All other types show as "Printout".
+_TYPE_LABELS = {
+    "result": "Result",
+    "calibration": "Calibration",
+    "stat_test": "Stat test",
+    "drift_test": "Drift test",
+    "cross_calibration": "Cross calib.",
+}
 
-    rows = ""
-    for s in all_sessions:
+
+def _e(value):
+    """Text from a printout, made safe for an HTML page."""
+    return str(value).replace("&", "&amp;").replace("<", "&lt;")
+
+
+def _pass_fail(s):
+    v = s.get("pass_fail", "")
+    if v == "FAIL":
+        return ' <strong style="color:#c0392b">FAIL</strong>'
+    return (" " + _e(v)) if v else ""
+
+
+def _table_parts(all_sessions, available_ids=None):
+    """Give the activity table in parts: the head, one part for each row,
+    the end. The reply then never needs the full table in RAM."""
+    if not all_sessions:
+        yield '<p class="none">No activity yet &mdash; trigger a test or calibration print on the gauge.</p>'
+        return
+
+    yield (
+        "<table><thead><tr>"
+        '<th style="width:1.5rem"><input type="checkbox" id="select-all" title="Select all rows" '
+        'onchange="document.querySelectorAll(\'.row-select:not(:disabled)\').forEach(function(el){el.checked=this.checked;},this);updatePrintBtn()"></th>'
+        "<th>Type</th><th>Gauge Date / Time</th>"
+        "<th>Calib #</th><th>Details</th><th>Count Time</th><th>Counts</th><th>%Asphalt</th>"
+        "</tr></thead><tbody>"
+    )
+    for line in all_sessions:
+        s = _main._csv_to_session(line)
+        if not s:
+            continue
         stype = s.get("type", "")
         date = s.get("gauge_date", "") or s.get("date", "") or s.get("print_date", "")
         time_ = s.get("gauge_time", "") or s.get("time", "")
         logged = s.get("logged_date", "")
         if logged:
             logged = logged + " " + s.get("logged_time", "") + " UTC"
-        calib = s.get("calibration_number", "")
+        calib = _e(s.get("calibration_number", ""))
 
         bid_raw = s.get("block_id", "")
         try:
             bid = int(bid_raw)
-            has_raw = (s.get("raw_bytes") is not None) or (
+            has_raw = (bid in _main._ram_text) or (
                 available_ids is not None and bid in available_ids)
         except (ValueError, TypeError):
             bid = None
             has_raw = False
 
         if has_raw:
-            print_btn = f'<br><button class="print-row-btn" onclick="printBlock({bid})">Reprint</button>'
+            btns = (f'<br><button class="print-row-btn" onclick="viewBlock({bid})">View</button> '
+                    f'<button class="print-row-btn" onclick="printBlock({bid})">Reprint</button>')
+            chk = f'<input type="checkbox" class="row-select" data-id="{bid}" onchange="updatePrintBtn()">'
         elif bid is not None:
-            print_btn = '<br><button class="print-row-btn" disabled title="Raw data no longer stored">Reprint</button>'
+            btns = '<br><button class="print-row-btn" disabled title="Raw data no longer stored">Reprint</button>'
+            chk = '<input type="checkbox" disabled title="Raw data no longer stored">'
         else:
-            print_btn = ""
+            btns = ""
+            chk = ""
 
+        row_class = "row-cal"
+        badge_class = "badge-cal"
+        counts = ""
+        ac = "<td>&mdash;</td>"
         if stype == "result":
-            badge = '<span class="badge badge-result">Result</span>'
             row_class = "row-result"
-            detail = (
-                f'Project: {s.get("project_number","")} &nbsp;|&nbsp; '
-                f'Sample: {s.get("sample_number","")}'
-            )
-            count_time = s.get("count_time", "")
-            counts = s.get("counts", "")
-            ac = f'<td class="ac">{s.get("pct_asphalt","")}</td>'
-            if has_raw:
-                chk = f'<input type="checkbox" class="row-select" data-id="{bid}" onchange="updatePrintBtn()">'
-            elif bid is not None:
-                chk = '<input type="checkbox" disabled title="Raw data no longer stored">'
-            else:
-                chk = ""
+            badge_class = "badge-result"
+            detail = ("Project: " + _e(s.get("project_number", ""))
+                      + " &nbsp;|&nbsp; Sample: " + _e(s.get("sample_number", "")))
+            counts = _e(s.get("counts", ""))
+            ac = '<td class="ac">' + _e(s.get("pct_asphalt", "")) + "</td>"
+        elif stype == "calibration":
+            detail = "Mix ID: " + _e(s.get("mix_id", ""))
+            if s.get("shift"):
+                detail += " &nbsp;|&nbsp; Shift: " + _e(s["shift"])
+            if s.get("fit_coeff"):
+                detail += " &nbsp;|&nbsp; Fit: " + _e(s["fit_coeff"])
+        elif stype == "stat_test":
+            detail = "Ratio: " + _e(s.get("ratio", "")) + _pass_fail(s)
+        elif stype == "drift_test":
+            detail = "Drift: " + _e(s.get("drift", "")) + "%" + _pass_fail(s)
         else:
-            badge = '<span class="badge badge-cal">Calibration</span>'
-            row_class = "row-cal"
-            detail = f'Mix ID: {s.get("mix_id","")} &nbsp;|&nbsp; Shift: {s.get("shift","")}'
-            count_time = s.get("count_time", "")
-            counts = ""
-            ac = "<td>&mdash;</td>"
-            if has_raw:
-                chk = f'<input type="checkbox" class="row-select" data-id="{bid}" onchange="updatePrintBtn()">'
-            elif bid is not None:
-                chk = '<input type="checkbox" disabled title="Raw data no longer stored">'
-            else:
-                chk = ""
+            # A cross calibration, or a printout of no known type. The row
+            # shows its title. The View button shows all of its text.
+            detail = _e(s.get("note", ""))
+        if stype in ("stat_test", "drift_test") and s.get("average_counts"):
+            counts = "Avg " + _e(s["average_counts"])
+        label = _TYPE_LABELS.get(stype, "Printout")
+        count_time = _e(s.get("count_time", ""))
 
-        if stype not in ("result", "calibration"):
-            # A printout that is not a result or a calibration (stat test,
-            # drift test, a header with no data). Its text is stored too.
-            badge = '<span class="badge badge-cal">Printout</span>'
-            detail = s.get("note", "")
-
-        gauge_ts = f"{date} {time_}".strip()
+        gauge_ts = _e(f"{date} {time_}".strip())
         logged_line = f'<br><span style="font-size:0.72rem;color:#999">{logged}</span>' if logged else ""
-        rows += (
+        yield (
             f'<tr class="{row_class}">'
             f'<td style="width:1.5rem;text-align:center">{chk}</td>'
-            f"<td>{badge}{print_btn}</td>"
+            f'<td><span class="badge {badge_class}">{label}</span>{btns}</td>'
             f"<td>{gauge_ts}{logged_line}</td>"
             f'<td class="calib">{calib}</td>'
             f"<td>{detail}</td>"
@@ -318,15 +201,7 @@ def _render_table(all_sessions, available_ids=None):
             "</tr>"
         )
 
-    header = (
-        "<table><thead><tr>"
-        '<th style="width:1.5rem"><input type="checkbox" id="select-all" title="Select all results" '
-        'onchange="document.querySelectorAll(\'.row-select:not(:disabled)\').forEach(function(el){el.checked=this.checked;},this);updatePrintBtn()"></th>'
-        "<th>Type</th><th>Gauge Date / Time</th>"
-        "<th>Calib #</th><th>Details</th><th>Count Time</th><th>Counts</th><th>%Asphalt</th>"
-        "</tr></thead><tbody>"
-    )
-    return header + rows + "</tbody></table>"
+    yield "</tbody></table>"
 
 
 def _render_alert_banner():
@@ -369,7 +244,7 @@ def _render_storage_bar():
 
 @app.route("/")
 async def dashboard(request):
-    return Response(DASHBOARD_HTML, headers={"Content-Type": "text/html"})
+    return _page("dashboard.html")
 
 
 # ---------------------------------------------------------------------------
@@ -430,146 +305,56 @@ async def dash_table(request):
     import gc
     m = _main
     sessions = _all_sessions()[:20]  # most recent 20 to keep response small
-    available_ids = {b["id"] for b in m._raw_blocks}
-    html = _render_table(sessions, available_ids)
+    available_ids = set(m._raw_blocks)
     gc.collect()
-    return Response(html, headers={"Content-Type": "text/html"})
+    return Response(_table_parts(sessions, available_ids), headers={"Content-Type": "text/html"})
 
 
 # ---------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------
 
-SETTINGS_HTML = """\
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Settings &mdash; Troxler 3241-C</title>
-<style>
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  body {{ font-family: sans-serif; background: #f4f4f4; color: #1a1a1a; }}
-  header {{ background: #1a3a5c; color: #fff; padding: 1rem 1.5rem; display: flex; align-items: baseline; gap: 1rem; }}
-  header h1 {{ font-size: 1.1rem; font-weight: 600; }}
-  header a {{ color: #9ab8d8; font-size: 0.85rem; text-decoration: none; }}
-  .container {{ padding: 1.5rem; max-width: 560px; margin: 0 auto; }}
-  .card {{ background: #fff; border-radius: 8px; padding: 1.25rem; margin-bottom: 1.25rem; border: 1px solid #ddd; }}
-  h2 {{ font-size: 0.85rem; font-weight: 600; color: #1a3a5c; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 1rem; }}
-  label {{ display: block; font-size: 0.8rem; color: #555; margin-bottom: 0.25rem; margin-top: 0.75rem; }}
-  label:first-of-type {{ margin-top: 0; }}
-  input {{ width: 100%; padding: 0.45rem 0.6rem; border: 1px solid #ccc; border-radius: 5px; font-size: 0.9rem; }}
-  .hint {{ font-size: 0.75rem; color: #888; margin-top: 0.2rem; }}
-  .save-btn {{ margin-top: 1rem; padding: 0.5rem 1.2rem; background: #1a3a5c; color: #fff; border: none; border-radius: 5px; font-size: 0.85rem; font-weight: 600; cursor: pointer; }}
-  .msg {{ margin-top: 0.6rem; font-size: 0.82rem; color: #2a7a2a; display: none; }}
-</style>
-</head>
-<body>
-<header>
-  <h1>Settings</h1>
-  <a href="/">&#8592; Back to dashboard</a>
-</header>
-<div class="container">
 
-  <div class="card">
-    <h2>Company</h2>
-    <label>Company name</label>
-    <input id="company" value="{{company}}">
-    <p class="hint">Displayed in the dashboard header.</p>
-    <button class="save-btn" onclick="saveSingle('company','company-msg')">Save</button>
-    <p class="msg" id="company-msg">Saved.</p>
-  </div>
 
-  <div class="card">
-    <h2>Gauge</h2>
-    <label>Gauge model</label>
-    <input id="gauge_model" value="{{gauge_model}}">
-    <button class="save-btn" onclick="saveSingle('gauge_model','gauge-model-msg')">Save</button>
-    <p class="msg" id="gauge-model-msg">Saved.</p>
-    <label style="margin-top:1rem">Gauge serial number</label>
-    <input id="gauge_serial" value="{{gauge_serial}}">
-    <p class="hint">Found on the label on the back of the gauge.</p>
-    <button class="save-btn" onclick="saveSingle('gauge_serial','gauge-msg')">Save</button>
-    <p class="msg" id="gauge-msg">Saved.</p>
-  </div>
+_SETTINGS_DEFAULTS = {
+    "gauge_model": "3241-C",
+    "hostname": "troxler",
+    "static_subnet": "255.255.255.0",
+    "static_dns": "8.8.8.8",
+}
 
-  <div class="card">
-    <h2>Network identity</h2>
-    <label>Hostname</label>
-    <input id="hostname" value="{hostname}">
-    <p class="hint">Accessible at http://&lt;hostname&gt;.local &mdash; use a unique name per unit (e.g. troxler-lab1)</p>
-    <label>Static IP <span style="font-weight:400;color:#aaa">(leave blank for DHCP)</span></label>
-    <input id="static_ip" value="{static_ip}" placeholder="e.g. 192.168.1.100">
-    <label>Subnet mask</label>
-    <input id="static_subnet" value="{static_subnet}">
-    <label>Gateway</label>
-    <input id="static_gateway" value="{static_gateway}" placeholder="e.g. 192.168.1.1">
-    <label>DNS</label>
-    <input id="static_dns" value="{static_dns}">
-    <button class="save-btn" onclick="saveNetwork()">Save &amp; reboot</button>
-    <p class="msg" id="net-msg">Saved &mdash; rebooting now. Reconnect at the new address.</p>
-  </div>
 
-  <div class="card">
-    <h2>WiFi</h2>
-    <label>SSID</label>
-    <input id="wifi_ssid" value="{wifi_ssid}">
-    <label>Password</label>
-    <input id="wifi_password" type="password" value="{wifi_password}">
-    <button class="save-btn" onclick="saveWifi()">Save &amp; reboot</button>
-    <p class="msg" id="wifi-msg">Saved &mdash; rebooting now.</p>
-  </div>
-
-</div>
-<script>
-function saveSingle(field, msgId){{
-  var data={{}};
-  data[field]=document.getElementById(field).value;
-  fetch("/api/settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(data)}})
-    .then(function(){{ document.getElementById(msgId).style.display="block"; }});
-}}
-function saveNetwork(){{
-  var data={{
-    hostname: document.getElementById("hostname").value,
-    static_ip: document.getElementById("static_ip").value,
-    static_subnet: document.getElementById("static_subnet").value,
-    static_gateway: document.getElementById("static_gateway").value,
-    static_dns: document.getElementById("static_dns").value,
-  }};
-  fetch("/api/settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(data)}})
-    .then(function(){{ document.getElementById("net-msg").style.display="block"; }});
-}}
-function saveWifi(){{
-  var data={{
-    wifi_ssid: document.getElementById("wifi_ssid").value,
-    wifi_password: document.getElementById("wifi_password").value,
-  }};
-  fetch("/api/settings",{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(data)}})
-    .then(function(){{ document.getElementById("wifi-msg").style.display="block"; }});
-}}
-</script>
-</body>
-</html>
-"""
+def _settings_parts(c):
+    """Give settings.html in parts. [[name]] in a line is the value of a setting."""
+    try:
+        f = open("settings.html")
+    except OSError:
+        yield "The file settings.html is not on the Pico. Copy it to the Pico with the other firmware files."
+        return
+    try:
+        part = ""
+        while True:
+            line = f.readline()
+            if not line:
+                break
+            i = line.find("[[")
+            j = line.find("]]", i)
+            if i >= 0 and j > i:
+                name = line[i + 2:j]
+                value = c.get(name, _SETTINGS_DEFAULTS.get(name, ""))
+                line = line[:i] + _e(value).replace('"', "&quot;") + line[j + 2:]
+            part += line
+            if len(part) > 700:
+                yield part
+                part = ""
+        yield part
+    finally:
+        f.close()
 
 
 @app.route("/settings")
 async def settings_page(request):
-    m = _main
-    c = m.config
-    html = SETTINGS_HTML.format(
-        company=c.get("company", ""),
-        gauge_model=c.get("gauge_model", "3241-C"),
-        gauge_serial=c.get("gauge_serial", ""),
-        hostname=c.get("hostname", "troxler"),
-        static_ip=c.get("static_ip", ""),
-        static_subnet=c.get("static_subnet", "255.255.255.0"),
-        static_gateway=c.get("static_gateway", ""),
-        static_dns=c.get("static_dns", "8.8.8.8"),
-        wifi_ssid=c.get("wifi_ssid", ""),
-        wifi_password=c.get("wifi_password", ""),
-    )
-    return Response(html, headers={"Content-Type": "text/html"})
+    return Response(_settings_parts(_main.config), headers={"Content-Type": "text/html"})
 
 
 NO_REBOOT_KEYS = {"gauge_serial", "company", "gauge_model"}
@@ -603,12 +388,21 @@ async def _reboot_soon():
 
 
 
+def _json_parts(rows):
+    """Give a JSON list in parts, one row at a time."""
+    sep = "["
+    for line in rows:
+        s = _main._csv_to_session(line)
+        if s:
+            yield sep + json.dumps(s)
+            sep = ","
+    yield "]" if sep == "," else "[]"
+
+
 @app.route("/api/sessions")
 async def api_sessions(request):
-    return Response(
-        json.dumps(_all_sessions()),
-        headers={"Content-Type": "application/json"},
-    )
+    return Response(_json_parts(_all_sessions()),
+                    headers={"Content-Type": "application/json"})
 
 
 @app.route("/api/latest")
@@ -648,39 +442,59 @@ EXPORT_HTML = """\
 @app.route("/api/debug/raw")
 async def api_debug_raw(request):
     """Capture diagnostics and the stored text of the newest printouts."""
+    import gc
     import uos
     import utime
     m = _main
-    available = {b["id"] for b in m._raw_blocks}
-    all_files = uos.listdir("/")
-    bin_files = [f for f in all_files if f.startswith("raw_") and f.endswith(".bin")]
-    last = getattr(m, "rx_last_ms", None)
-    if last is None:
-        ago = "no byte yet"
-    else:
-        ago = "{} s ago".format(utime.ticks_diff(utime.ticks_ms(), last) // 1000)
-    lines = [
-        "bytes from gauge since start: {}".format(getattr(m, "rx_bytes", "?")),
-        "last byte from gauge: " + ago,
-        "capture errors: {} {}".format(getattr(m, "capture_errors", "?"),
-                                       getattr(m, "last_error", "")),
-        "",
-        "raw_blocks IDs in memory: " + repr(sorted(available)),
-        "raw_*.bin files on flash: " + repr(sorted(bin_files)),
-        "all flash files: " + repr(sorted(all_files)),
-        "",
-    ]
-    first = max(0, len(_sessions) - 10)   # newest 10 only: keeps the reply small
-    for i in range(first, len(_sessions)):
-        s = _sessions[i]
-        bid = s.get("block_id", "?")
-        has = str(bid).isdigit() and int(bid) in available
-        raw = m.get_raw_block(int(bid)) if has else s.get("raw_bytes")
-        lines.append("=== session {} type={} block_id={} has_raw={} ===".format(
-            i, s.get("type", "?"), bid, has))
-        lines.append(repr(raw))
-        lines.append("")
-    return Response("\n".join(lines), headers={"Content-Type": "text/plain"})
+
+    def parts():
+        gc.collect()
+        try:
+            mem = "{} bytes free, {} bytes used".format(gc.mem_free(), gc.mem_alloc())
+        except AttributeError:
+            mem = "not known"     # only MicroPython has these figures
+        available = set(m._raw_blocks)
+        last = getattr(m, "rx_last_ms", None)
+        if last is None:
+            ago = "no byte yet"
+        else:
+            ago = "{} s ago".format(utime.ticks_diff(utime.ticks_ms(), last) // 1000)
+        yield "\n".join([
+            "memory: " + mem,
+            "rows in memory: {}".format(len(_sessions)),
+            "bytes from gauge since start: {}".format(getattr(m, "rx_bytes", "?")),
+            "last byte from gauge: " + ago,
+            "capture errors: {} {}".format(getattr(m, "capture_errors", "?"),
+                                           getattr(m, "last_error", "")),
+            "",
+            "raw_blocks IDs in memory: " + repr(sorted(available)),
+            "all flash files: " + repr(sorted(uos.listdir("/"))),
+            "",
+            "",
+        ])
+        first = max(0, len(_sessions) - 10)   # newest 10 only: keeps the reply small
+        for i in range(first, len(_sessions)):
+            s = m._csv_to_session(_sessions[i]) or {}
+            bid = s.get("block_id", "?")
+            has = str(bid).isdigit() and int(bid) in available
+            raw = m.get_raw_block(int(bid)) if str(bid).isdigit() else None
+            yield "=== session {} type={} block_id={} has_raw={} ===\n{}\n\n".format(
+                i, s.get("type", "?"), bid, has, repr(raw))
+
+    return Response(parts(), headers={"Content-Type": "text/plain"})
+
+
+def _block_text(raw):
+    """A stored printout as text for an HTML page.
+
+    A byte that is not printable ASCII becomes "?", so noise on the serial
+    line cannot stop the page.
+    """
+    out = []
+    for line in raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n"):
+        out.append("".join([chr(b) if 32 <= b < 127 else (" " if b == 9 else "?")
+                            for b in line]))
+    return _e("\n".join(out).strip())
 
 
 @app.route("/api/export/selected")
@@ -691,26 +505,20 @@ async def api_export_selected(request):
         ids = [int(x) for x in ids_raw.split(",") if x.strip()]
     except ValueError:
         ids = []
-    def _get_raw(bid):
-        raw = m.get_raw_block(bid)
-        if raw is None:
-            for s in _sessions:
-                if s.get("block_id") == bid or s.get("block_id") == str(bid):
-                    raw = s.get("raw_bytes")
-                    break
-        return raw
+    def parts():
+        head, tail = EXPORT_HTML.format(blocks="\x00").split("\x00")
+        yield head
+        found = False
+        for bid in ids:
+            raw = m.get_raw_block(bid)
+            if raw:
+                found = True
+                yield '<div class="block">' + _block_text(raw) + "</div>\n"
+        if not found:
+            yield "No raw data available for selected readings."
+        yield tail
 
-    blocks_html = ""
-    for bid in ids:
-        raw = _get_raw(bid)
-        if raw:
-            text = raw.decode("ascii", "replace").replace("\r\n", "\n").replace("\r", "\n").strip()
-            blocks_html += f'<div class="block">{text}</div>\n'
-    if not blocks_html:
-        return Response("<html><body>No raw data available for selected readings.</body></html>",
-                        headers={"Content-Type": "text/html"})
-    html = EXPORT_HTML.format(blocks=blocks_html)
-    return Response(html, headers={"Content-Type": "text/html"})
+    return Response(parts(), headers={"Content-Type": "text/html"})
 
 
 
@@ -720,12 +528,13 @@ async def api_log_clear(request):
     import uos
     _sessions.clear()
     m.log_full = False
-    for b in m._raw_blocks:
+    for bid in m._raw_blocks:
         try:
-            uos.remove(m._raw_block_path(b["id"]))
+            uos.remove(m._raw_block_path(bid))
         except OSError:
             pass
     m._raw_blocks.clear()
+    m._ram_text.clear()
     m._next_block_id = 0
     try:
         uos.remove(m.LOG_FILE)
@@ -734,18 +543,39 @@ async def api_log_clear(request):
     return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
 
 
+def _log_parts(path):
+    """Give the log file in parts of 1 KB.
+
+    The file can be larger than the RAM. It is opened again for each part,
+    so a row that the capture adds during a download does no harm.
+    """
+    pos = 0
+    while True:
+        part = b""
+        try:
+            with open(path, "rb") as f:
+                f.seek(pos)
+                part = f.read(1024)
+        except OSError:
+            pass    # the log was cleared during the download
+        # The last part is empty. microdot needs one part or more.
+        yield part
+        if not part:
+            return
+        pos += len(part)
+
+
 @app.route("/api/export")
 async def api_export(request):
     m = _main
+    headers = {
+        "Content-Type": "text/csv",
+        "Content-Disposition": "attachment; filename=readings.csv",
+    }
     try:
-        with open(m.LOG_FILE, "r") as f:
-            csv_data = f.read()
+        empty = uos.stat(m.LOG_FILE)[6] == 0
     except OSError:
-        csv_data = ",".join(m.CSV_FIELDS) + "\n"
-    return Response(
-        csv_data,
-        headers={
-            "Content-Type": "text/csv",
-            "Content-Disposition": "attachment; filename=readings.csv",
-        },
-    )
+        empty = True
+    if empty:
+        return Response(m.CSV_HEADER + "\n", headers=headers)
+    return Response(_log_parts(m.LOG_FILE), headers=headers)

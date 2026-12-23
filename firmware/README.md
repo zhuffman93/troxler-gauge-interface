@@ -11,10 +11,13 @@ This folder holds the MicroPython firmware for the Raspberry Pi Pico W. The firm
 
 ## Firmware files
 
-Copy these five files to the root of the Pico file system:
+Copy these eight files to the root of the Pico file system:
 
 - `main.py` : serial capture, storage, and start of the web server
-- `web.py` : dashboard pages and data endpoints
+- `printouts.py` : reads the gauge printouts and finds their type and their values
+- `web.py` : data endpoints of the dashboard
+- `dashboard.html` : the dashboard page
+- `settings.html` : the settings page
 - `captive_portal.py` : access point for the first WiFi setup
 - `microdot.py` : web framework (microdot v2.6.2)
 - `config.json` : your WiFi credentials and settings
@@ -28,7 +31,7 @@ This folder and the release zip include `microdot.py`. You do not need a separat
 1. Open Thonny.
 2. Select the interpreter "MicroPython (Raspberry Pi Pico)" in the bottom right corner.
 3. Open the Files panel (View > Files).
-4. Select the five files in the top panel.
+4. Select the eight files in the top panel.
 5. Right-click the selection.
 6. Select "Upload to /".
 7. Press Ctrl+D in the Shell. The Pico restarts and the Shell shows the IP address.
@@ -36,10 +39,25 @@ This folder and the release zip include `microdot.py`. You do not need a separat
 ## Update a unit
 
 1. Connect the Pico to the computer with the USB cable.
-2. Copy the new `main.py` and `web.py` to the Pico with Thonny.
+2. Copy these five files to the Pico with Thonny: `main.py`, `printouts.py`, `web.py`, `dashboard.html`, and `settings.html`.
 3. Press Ctrl+D in the Shell.
 
 The stored printouts and `config.json` stay on the Pico.
+
+A unit with firmware v1.0.0 has only `main.py` and `web.py` of these five files. Copy all five files:
+
+- If the Shell shows `ImportError: no module named 'printouts'`, `printouts.py` is not on the Pico.
+- If the dashboard shows `The file dashboard.html is not on the Pico`, copy that file to the Pico.
+
+## Memory
+
+A Pico W has little memory (RAM) for the firmware. The largest need is at the start, when MicroPython compiles `microdot.py`. For this reason:
+
+- The two pages are files and not text in `web.py`.
+- The firmware keeps the newest 50 rows in memory as lines of text. All rows are in `readings.csv` on flash.
+- Each page goes to the browser in small parts.
+
+The page `http://<IP>/api/debug/raw` shows the free memory and the used memory.
 
 ## First WiFi setup
 
@@ -64,11 +82,22 @@ If a computer cannot find the `.local` name, use the IP address. A DHCP reservat
 1. Connect a computer to the same network as the unit.
 2. Open `http://<hostname>.local` or `http://<IP address>/` in a browser.
 
-The dashboard gets new data every 30 seconds. Each printout from the gauge is one row: a result, a calibration, or a different printout such as a stat test. Each row has a Reprint button.
+The dashboard gets new data every 30 seconds. Each printout from the gauge is one row. The row shows the type of the printout:
+
+- **Result:** a measurement from Auto-Print or from a project printout
+- **Calibration:** the data of a calibration
+- **Stat test:** the ratio, the average counts, and PASS or FAIL
+- **Drift test:** the drift, the average counts, and PASS or FAIL
+- **Cross calib.:** a cross calibration from the calibration transfer function
+- **Printout:** all other text from the gauge
+
+Each row has a View button and a Reprint button. View shows the full text of the printout in a new tab. Reprint sends that text to a printer of the computer.
+
+"Download CSV" gives the full log as a file. `docs/PROTOCOL.md` lists the columns.
 
 The firmware also has data endpoints:
 
-- `http://<IP>/api/sessions` : all stored printouts, as JSON
+- `http://<IP>/api/sessions` : the newest 50 rows, as JSON
 - `http://<IP>/api/latest` : the newest result, as JSON
 - `http://<IP>/api/export` : the log, as a CSV file
 
