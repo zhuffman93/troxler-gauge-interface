@@ -41,12 +41,12 @@ This copy of `microdot.py` has no docstrings. The code is the same as in the ori
 ## Update a unit
 
 1. Connect the Pico to the computer with the USB cable.
-2. Copy these five files to the Pico with Thonny: `main.py`, `printouts.py`, `web.py`, `dashboard.html`, and `settings.html`.
+2. Copy these six files to the Pico with Thonny: `main.py`, `printouts.py`, `web.py`, `dashboard.html`, `settings.html`, and `microdot.py`.
 3. Press Ctrl+D in the Shell.
 
 The stored printouts and `config.json` stay on the Pico.
 
-A unit with firmware v1.0.0 has only `main.py` and `web.py` of these five files. Copy all five files:
+A unit with firmware v1.0.0 has no `printouts.py`, no `dashboard.html`, and no `settings.html`. Its `microdot.py` is the copy with docstrings, which needs more memory at the start. Copy all six files:
 
 - If the Shell shows `ImportError: no module named 'printouts'`, `printouts.py` is not on the Pico.
 - If the dashboard shows `The file dashboard.html is not on the Pico`, copy that file to the Pico.
