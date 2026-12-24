@@ -468,7 +468,9 @@ async def api_debug_raw(request):
                                            getattr(m, "last_error", "")),
             "",
             "log: closed parts {} to {}, open part {} bytes".format(m._log_first, m._log_last, m._log_size),
-            "printout texts on flash (ids): " + repr(sorted(available)),
+            "text store: closed parts {}, open part {} bytes with {} shapes".format(
+                [p[0] for p in m._text_firsts], m._text_size, len(m._shapes)),
+            "newest printout texts on flash (ids): " + repr(sorted(available)),
             "all flash files: " + repr(sorted(uos.listdir("/"))),
             "",
             "",
@@ -488,14 +490,16 @@ async def api_debug_raw(request):
 def _block_text(raw):
     """A stored printout as text for an HTML page.
 
-    A byte that is not printable ASCII becomes "?", so noise on the serial
-    line cannot stop the page.
+    Each character of each line stays, also the spaces at the start of a
+    line. Only the line ends after the last line go. A byte that is not
+    printable ASCII becomes "?", so noise on the serial line cannot stop the
+    page.
     """
     out = []
     for line in raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n"):
         out.append("".join([chr(b) if 32 <= b < 127 else (" " if b == 9 else "?")
                             for b in line]))
-    return _e("\n".join(out).strip())
+    return _e("\n".join(out).rstrip("\n"))
 
 
 @app.route("/api/export/selected")

@@ -1,3 +1,4 @@
+import binascii
 import gc
 import json
 import uasyncio as asyncio
@@ -51,14 +52,20 @@ _log_first = 1     # the number of the oldest closed part of the log on flash
 _log_last = 0      # the number of the newest closed part. No closed part: below _log_first
 _log_size = -1     # the bytes in readings.csv. -1: not read from the flash yet
 
-# The text store: the texts of the newest printouts, for View and Reprint.
-# See "Stored printout texts" below.
-TEXT_FILE = "texts.bin"         # new texts go to the end of this file
-TEXT_OLD = "texts_old.bin"      # the file before it
-TEXTS_PER_FILE = 50
-_TEXT_NAMES = (TEXT_OLD, TEXT_FILE)
-_texts = [[], []]  # ids of the texts on flash: [in texts_old.bin, in texts.bin]
-_text_count = 0    # texts in texts.bin, the deleted ones too
+# The text store: the text of each printout whose row is in the log, for View
+# and Reprint. See "Stored printout texts" below.
+TEXT_FILE = "texts.bin"         # the open part of the store: a new text goes to its end
+TEXT_PART_BYTES = 60000         # the open parts are also closed when texts.bin has this size
+SHAPES_MAX = 250                # the shapes of one part: a shape number is one byte,
+SHAPES_MAX_BYTES = 4000         # and the shapes of the open part are in RAM
+PACK_MAX = 2000                 # a longer text is stored as it is: the packing needs RAM
+TEXT_IDS_MAX = 120
+_shapes = []       # the shapes of texts.bin, by their numbers (see printouts.pack)
+_shape_bytes = 0   # the bytes of these shapes
+_text_size = 0     # the bytes in texts.bin
+_text_first = -1   # the id of the first text in texts.bin. -1: it has no text
+_text_firsts = []  # (part number, id of its first text) for each closed part of the store, oldest first
+_text_ids = []     # ids of the newest texts on flash, for the buttons of the dashboard
 _rec = bytearray(16)   # the head line of one record in a file of the store
 
 _next_block_id = 0
@@ -83,6 +90,11 @@ def _is_v100_text(name):
     return name.startswith("raw_") and name.endswith(".bin")
 
 
+def _is_text_file(name):
+    """True for a file of the text store: texts.bin and the closed parts texts_<n>.bin."""
+    return name == TEXT_FILE or (name.startswith("texts_") and name.endswith(".bin"))
+
+
 def storage():
     """The flash space of the readings: (bytes used, bytes in total).
 
@@ -99,7 +111,7 @@ def storage():
             used = 0
             for entry in uos.ilistdir("/"):
                 name = entry[0]
-                if _is_log_file(name) or name == TEXT_FILE or name == TEXT_OLD or _is_v100_text(name):
+                if _is_log_file(name) or _is_text_file(name) or _is_v100_text(name):
                     size = entry[3] if len(entry) > 3 else uos.stat(name)[6]
                     used += size if size <= 128 else ((size + bs - 1) // bs) * bs
             _storage = (used, used + bs * st[3])
@@ -184,6 +196,11 @@ def _csv_to_session(line):
 # No part is written again. The file system of the Pico cannot take rows
 # off the start of a file: it would write all of the file again, and the
 # capture of the gauge waits during a write.
+#
+# The text store has parts with the same numbers: texts.bin holds the texts
+# of the rows in readings.csv, and texts_<n>.bin those of readings_<n>.csv.
+# The two open files are closed together (_close_parts), and the two files of
+# the oldest part go off the flash together.
 
 def _is_log_file(name):
     return name == LOG_FILE or name == LOG_TMP or (name.startswith("readings_") and name.endswith(".csv"))
@@ -227,8 +244,41 @@ def _close_log_part():
     _log_size = 0
 
 
+def _close_parts():
+    """The open parts are full: readings.csv and texts.bin get the next number.
+
+    The log file gets its name first. If the power goes off before texts.bin
+    has its name, the next start gives it (_fix_text_parts).
+    """
+    global _text_size, _text_first, _shape_bytes
+    n = _log_last + 1
+    _close_log_part()
+    if _log_last != n:
+        return          # readings.csv stays open, so texts.bin stays open too
+    try:
+        uos.rename(TEXT_FILE, "texts_{}.bin".format(n))
+    except OSError:
+        return          # this part has no texts.bin, or the file stays open
+    if _text_first >= 0:
+        _text_firsts.append((n, _text_first))
+    del _shapes[:]
+    _shape_bytes = 0
+    _text_size = 0
+    _text_first = -1
+
+
+def _fit_parts(rows, text_bytes):
+    """Close the open parts if a printout with this many rows and this text does not fit.
+
+    A printout then has its text and its rows in parts with the same number.
+    """
+    if _log_size > 0 and (_log_size + 400 * rows >= LOG_PART_BYTES
+                          or _text_size + text_bytes + 400 >= TEXT_PART_BYTES):
+        _close_parts()
+
+
 def _drop_oldest_part():
-    """Remove the oldest closed part of the log. False if there is none to remove.
+    """Remove the oldest closed part: its rows and their texts. False if there is none to remove.
 
     The newest closed part always stays: it can hold rows that the dashboard
     shows.
@@ -236,13 +286,19 @@ def _drop_oldest_part():
     global _log_first
     if _log_first >= _log_last:
         return False
-    try:
-        uos.remove("readings_{}.csv".format(_log_first))
-    except OSError:
-        pass
+    names = ["readings_{}.csv".format(_log_first), "texts_{}.bin".format(_log_first)]
+    while _text_firsts and _text_firsts[0][0] <= _log_first:
+        n = _text_firsts.pop(0)[0]
+        if n < _log_first:
+            names.append("texts_{}.bin".format(n))      # texts from before the log had parts
+    for name in names:
+        try:
+            uos.remove(name)
+        except OSError:
+            pass
     _log_first += 1
     _changed()
-    print("the flash is full: the oldest part of the log is removed")
+    print("the flash is full: the oldest part of the log and its texts are removed")
     return True
 
 
@@ -325,7 +381,7 @@ def append_log(line):
             if _log_size < 0:
                 _find_log_parts()
             if _log_size and _log_size + len(line) >= LOG_PART_BYTES:
-                _close_log_part()
+                _close_parts()
             size = len(line) + 1
             with open(LOG_FILE, "a") as f:
                 if not _log_size:
@@ -383,13 +439,20 @@ def _blank_in(name, line):
 def _blank_line(line):
     """Write spaces over one row in the log. True if the row was there.
 
-    A row that the dashboard shows is near the end of the log: in the open
-    part or in the newest closed parts. Older parts are not searched.
+    A row that the dashboard shows is near the end of the log. So the search
+    goes from the open part to older parts, and it stops after 64 KB of log:
+    the rows in RAM are much less than that.
     """
     n = _log_last + 1
-    while n >= _log_first and n > _log_last - 4:
-        if _blank_in(_part_name(n), line):
+    seen = 0
+    while n >= _log_first and seen < 65536:
+        name = _part_name(n)
+        if _blank_in(name, line):
             return True
+        try:
+            seen += uos.stat(name)[6]
+        except OSError:
+            pass
         n -= 1
     return False
 
@@ -450,11 +513,12 @@ def clear_log():
     sessions.clear()
     log_full = False
     _ram_text.clear()
-    names = [TEXT_FILE, TEXT_OLD]
+    names = [TEXT_FILE]
     try:
-        # All parts of the log. And text files of firmware v1.0.0 that the
-        # start did not move to the store.
-        names.extend([name for name in uos.listdir("/") if _is_log_file(name) or _is_v100_text(name)])
+        # All parts of the log and of the text store. And text files of
+        # firmware v1.0.0 that the start did not move to the store.
+        names.extend([name for name in uos.listdir("/")
+                      if _is_log_file(name) or _is_text_file(name) or _is_v100_text(name)])
     except OSError:
         pass
     for name in names:
@@ -474,40 +538,66 @@ def clear_log():
 # Stored printout texts (for View and Reprint)
 # ---------------------------------------------------------------------------
 #
-# The text of each printout (its lines as the gauge sent them) goes to the
-# end of one file, texts.bin. When that file holds TEXTS_PER_FILE texts, it
-# gets the name texts_old.bin and a new texts.bin starts. The texts_old.bin
-# before it goes off the flash. So the flash always has the newest
-# TEXTS_PER_FILE texts, and at most two times as many.
+# The store keeps the text of each printout whose row is in the log: the
+# lines as the gauge sent them, each with CR and LF at its end.
 #
-# One file for many texts saves flash. A file above 128 bytes uses whole
-# blocks of 4 KB, also when the printout has only 400 bytes.
-#
-# A record in the file is a head line of 16 bytes, then the text:
-#     T00000012 00431\n    the text of printout 12 follows, 431 bytes
+# A file of the store is a sequence of records. A record is a head line of 16
+# bytes, then its bytes:
+#     C00000012 00051\n    the text of printout 12, packed (51 bytes follow)
+#     R00000012 00435\n    the text of printout 12 as it is
+#     S00000003 00028\n    shape 3 of this file, for its packed texts
 #     D00000012 00000\n    the text of printout 12 is deleted
+#     T00000012 00431\n    a text from older firmware, as it is and with no CRC
+# The bytes of a "C" and of an "R" record start with the CRC-32 of the text.
+#
+# A packed text is the same text in fewer bytes, as a file in a ZIP archive.
+# It is not a printout made new from values: printouts.pack() keeps each
+# byte. Three checks make sure that View and Reprint show the text of the
+# gauge and no other text:
+#   1. Before a packed text goes to flash, save_raw_block() unpacks it and
+#      compares it with the text of the gauge. If one byte differs, the text
+#      is stored as it is ("R").
+#   2. A record starts with the CRC-32 of the text of the gauge.
+#      get_raw_block() gives no text if the text that it read, or that it
+#      unpacked, has another CRC.
+#   3. A text that pack() cannot keep byte for byte is stored as it is.
 #
 # A file only grows at its end. A change in the middle of a file is slow on
-# the file system of the Pico (it writes the rest of the file again), and
-# the capture of the gauge waits during a write. So a delete adds a "D" line
-# to the file of the text and does not touch the text. The text goes off the
-# flash with its file.
+# the file system of the Pico (it writes the rest of the file again), and the
+# capture of the gauge waits during a write. So a delete adds a "D" line to
+# the file of the text and does not touch the text.
 
 def text_ids():
-    """The ids of the printouts whose text is on flash."""
-    return _texts[0] + _texts[1]
+    """The ids of the newest printouts whose text is on flash (at most TEXT_IDS_MAX)."""
+    return _text_ids
+
+
+def _text_name(n):
+    """The file of part n of the store. A number above the closed parts is the open part."""
+    return TEXT_FILE if n > _log_last else "texts_{}.bin".format(n)
+
+
+def _text_part(block_id):
+    """The number of the part of the store that can hold the text of a printout. -1: none."""
+    if _text_first >= 0 and block_id >= _text_first:
+        return _log_last + 1
+    n = -1
+    for part in _text_firsts:
+        if part[1] <= block_id:
+            n = part[0]
+    return n
 
 
 def _read_head(f):
     """Read the head line of the next record in a file of the store.
 
-    Gives (kind, id, length of the text). Gives None if no good head line
+    Gives (kind, id, length of the record). Gives None if no good head line
     follows: the end of the file, or damage.
     """
     if f.readinto(_rec) != 16 or _rec[9] != 32 or _rec[15] != 10:
         return None
     kind = _rec[0]
-    if kind != 84 and kind != 68:       # "T" and "D"
+    if kind != 67 and kind != 82 and kind != 83 and kind != 68 and kind != 84:  # "C", "R", "S", "D", "T"
         return None
     bid = n = 0
     for i in range(1, 15):
@@ -522,70 +612,166 @@ def _read_head(f):
     return kind, bid, n
 
 
-def _list_texts(name):
+def _list_texts(name, shapes=None):
     """Read all head lines of one file of the store.
 
-    Gives the ids of its texts (not the deleted ones), the number of its
-    text records, its largest id, and False if the file has damage.
+    Gives (the ids of its texts that are not deleted, its largest id, the id
+    of its first text, the bytes of its good records, False if it has
+    damage). If shapes is a list, the shapes of the file are added to it.
     """
     ids = []
-    count = 0
-    top = -1
+    top = first = -1
+    pos = 0
     good = True
     try:
         f = open(name, "rb")
     except OSError:
-        return ids, count, top, good
+        return ids, top, first, pos, good
     try:
         f.seek(0, 2)
         size = f.tell()
-        pos = 0
+        count = 0       # shapes in the file
         while pos < size:
             f.seek(pos)
             h = _read_head(f)
-            if h is None or pos + 16 + h[2] > size:
+            if h is None or pos + 16 + h[2] > size or (h[0] == 83 and h[1] != count):
                 good = False
                 break
-            if h[1] > top:
-                top = h[1]
-            if h[0] == 84:
+            if h[0] == 83:
                 count += 1
-                if h[1] not in ids:
-                    ids.append(h[1])
-            elif h[1] in ids:
-                ids.remove(h[1])
+                if shapes is not None:
+                    shapes.append(f.read(h[2]))
+            else:
+                if h[1] > top:
+                    top = h[1]
+                if h[0] == 68:
+                    if h[1] in ids:
+                        ids.remove(h[1])
+                else:
+                    if first < 0:
+                        first = h[1]
+                    if h[1] not in ids:
+                        ids.append(h[1])
             pos += 16 + h[2]
     finally:
         f.close()
-    return ids, count, top, good
+    return ids, top, first, pos, good
+
+
+def _first_text(name):
+    """The id of the first text in a file of the store. -1 if it has no text."""
+    try:
+        f = open(name, "rb")
+    except OSError:
+        return -1
+    try:
+        pos = 0
+        while True:
+            f.seek(pos)
+            h = _read_head(f)
+            if h is None:
+                return -1
+            if h[0] != 83 and h[0] != 68:
+                return h[1]
+            pos += 16 + h[2]
+    finally:
+        f.close()
+
+
+def _fix_text_parts():
+    """Give the files of the store the names that this firmware uses. For the start."""
+    # Firmware before the store had parts kept the texts before those of
+    # texts.bin in texts_old.bin. It becomes a closed part.
+    for n in (_log_last, 0):
+        name = "texts_{}.bin".format(n)
+        try:
+            uos.stat("texts_old.bin")
+        except OSError:
+            break
+        try:
+            uos.stat(name)      # this number has a file
+        except OSError:
+            try:
+                uos.rename("texts_old.bin", name)
+            except OSError:
+                pass
+    # The power went off in _close_parts(): readings.csv has its number, but
+    # texts.bin not yet.
+    if _log_last >= _log_first and _log_size <= 0:
+        name = "texts_{}.bin".format(_log_last)
+        try:
+            uos.stat(name)
+        except OSError:
+            try:
+                uos.rename(TEXT_FILE, name)
+            except OSError:
+                pass
 
 
 def load_raw_blocks():
     """Read the state of the text store from the flash.
 
-    For the start, and after "Clear log".
+    For the start (after load_log), and after "Clear log".
     """
-    global _text_count, _next_block_id
+    global _shapes, _shape_bytes, _text_size, _text_first, _text_ids, _next_block_id
     try:
-        old = _list_texts(TEXT_OLD)
-        new = _list_texts(TEXT_FILE)
-        _texts[0] = old[0]
-        _texts[1] = new[0]
+        _fix_text_parts()
+        del _text_firsts[:]
+        numbers = []
+        for name in uos.listdir("/"):
+            if name.startswith("texts_") and name.endswith(".bin") and name[6:-4].isdigit():
+                numbers.append(int(name[6:-4]))
+        numbers.sort()
+        # The lowest id of a row in RAM: the dashboard shows these rows, so
+        # their texts must be in the list of ids.
+        col = CSV_FIELDS.index("block_id")
+        low = 100000000
+        for line in sessions:
+            parts = line.split(",")
+            if len(parts) > col and parts[col].isdigit() and int(parts[col]) < low:
+                low = int(parts[col])
+        ids = []
+        top = -1
+        full = True
+        for n in reversed(numbers):
+            name = "texts_{}.bin".format(n)
+            if full:
+                # The newest closed part: all of its head lines. It has the
+                # largest id if the open part is empty. Then older parts, as
+                # long as they can hold texts of rows in RAM.
+                part = _list_texts(name)
+                ids = part[0] + ids
+                if part[1] > top:
+                    top = part[1]
+                first = part[2]
+                full = first > low
+            else:
+                first = _first_text(name)
+            if first >= 0:
+                _text_firsts.insert(0, (n, first))
+        shapes = []
+        part = _list_texts(TEXT_FILE, shapes)
+        _shapes = shapes
+        _shape_bytes = 0
+        for shape in shapes:
+            _shape_bytes += len(shape)
+        _text_first = part[2]
         # A file with damage gets no more texts: a text behind the damage
-        # could not be found again. The next text then starts a new file.
-        _text_count = new[1] if new[3] else TEXTS_PER_FILE
+        # could not be found again. The next printout then closes the parts.
+        _text_size = part[3] if part[4] else TEXT_PART_BYTES
+        ids = ids + part[0]
+        _text_ids = ids[-TEXT_IDS_MAX:]
         # A new printout never gets an id that is in the store, also not the
         # id of a deleted text.
-        _next_block_id = max(old[2], new[2]) + 1
+        _next_block_id = max(top, part[1]) + 1
         # A row can have an id with no text (the flash was full, or the text
         # is gone). Never give such an id to a new printout.
-        col = CSV_FIELDS.index("block_id")
         for line in sessions:
             parts = line.split(",")
             if len(parts) > col and parts[col].isdigit() and len(parts[col]) < 9 and int(parts[col]) >= _next_block_id:
                 _next_block_id = int(parts[col]) + 1
         _move_v100_texts()
-        print("loaded", len(_texts[0]) + len(_texts[1]), "printout texts from flash")
+        print("the text store has", len(_text_firsts), "closed parts,", len(_shapes), "shapes in the open part")
     except Exception as e:
         print("load_raw_blocks error:", e)
 
@@ -608,7 +794,7 @@ def _move_v100_texts():
         _next_block_id = found[-1][0] + 1
     moved = 0
     for bid, name in found:
-        if bid not in _texts[0] and bid not in _texts[1]:
+        if bid not in _text_ids:
             try:
                 with open(name, "rb") as f:
                     raw = f.read(min(uos.stat(name)[6], TEXT_MAX))
@@ -632,105 +818,166 @@ def _move_v100_texts():
     print("moved", moved, "printout texts of firmware v1.0.0 to", TEXT_FILE)
 
 
-def _next_text_file():
-    """texts.bin is full: it becomes texts_old.bin, and a new texts.bin starts."""
-    global _text_count
-    try:
-        uos.rename(TEXT_FILE, TEXT_OLD)     # this takes the place of the old file
-    except OSError:
-        # A file system that does not put a file in the place of another one.
-        try:
-            uos.remove(TEXT_OLD)
-        except OSError:
-            pass
-        try:
-            uos.rename(TEXT_FILE, TEXT_OLD)
-        except OSError:
-            return      # texts.bin stays as it is, and it gets the next text too
-    _texts[0] = _texts[1]
-    _texts[1] = []
-    _text_count = 0
-
-
 def save_raw_block(block_id, raw_bytes):
-    """Put the text of one printout in the store. True if it is on flash."""
-    global _text_count
+    """Put the text of one printout in the store. True if it is on flash.
+
+    The text is stored packed, if the packed text gives back each byte of
+    raw_bytes. If not, it is stored as it is.
+    """
+    global _text_size, _text_first, _shape_bytes
     again = True
     while True:
         try:
-            head = "T{:08d} {:05d}\n".format(block_id, len(raw_bytes)).encode()
-            if len(head) != 16:
+            if block_id < 0 or block_id > 99999999 or len(raw_bytes) > 99995:
                 return False        # the id or the text is too large for a head line
-            if _text_count >= TEXTS_PER_FILE:
-                _next_text_file()
+            out = []                # the records to write, in pieces
+            new = ()                # the new shapes of this text
+            packed = None
+            if len(raw_bytes) <= PACK_MAX:
+                try:
+                    packed = _reader().pack(raw_bytes, _shapes, SHAPES_MAX - len(_shapes))
+                    if packed:
+                        new = packed[1]
+                        size = _shape_bytes
+                        for shape in new:
+                            size += len(shape)
+                        # The check: the packed text must give back the text of the gauge.
+                        if size > SHAPES_MAX_BYTES or _reader().unpack(packed[0], _shapes + new) != raw_bytes:
+                            packed = None
+                except Exception as e:
+                    # No RAM for the packing, or a fault in it: store the text as it is.
+                    print("text", block_id, "not packed:", e)
+                    packed = None
+                if not packed:
+                    new = ()
+            if packed:
+                n = len(_shapes)
+                for shape in new:
+                    out.append("S{:08d} {:05d}\n".format(n, len(shape)).encode())
+                    out.append(shape)
+                    n += 1
+                out.append("C{:08d} {:05d}\n".format(block_id, len(packed[0]) + 4).encode())
+                out.append((binascii.crc32(raw_bytes) & 0xFFFFFFFF).to_bytes(4, "little"))
+                out.append(packed[0])
+            else:
+                out.append("R{:08d} {:05d}\n".format(block_id, len(raw_bytes) + 4).encode())
+                out.append((binascii.crc32(raw_bytes) & 0xFFFFFFFF).to_bytes(4, "little"))
+                out.append(raw_bytes)
             # If the flash is full, a write fails. The file system then keeps
-            # the file as it was: no part of the record stays in it.
+            # the file as it was: no part of the records stays in it.
             with open(TEXT_FILE, "ab") as f:
-                f.write(head)
-                f.write(raw_bytes)
-            _text_count += 1
-            _texts[1].append(block_id)
+                for piece in out:
+                    f.write(piece)
+            for piece in out:
+                _text_size += len(piece)
+            for shape in new:
+                _shapes.append(shape)
+                _shape_bytes += len(shape)
+            if _text_first < 0:
+                _text_first = block_id
+            _text_ids.append(block_id)
+            if len(_text_ids) > TEXT_IDS_MAX:
+                _text_ids.pop(0)
             _changed()
             return True
         except Exception as e:
             if again and isinstance(e, OSError) and _freed_space(e):
-                again = False       # the oldest part of the log gave space: try one more time
+                again = False       # the oldest part gave space: try one more time
                 continue
             print("raw block save error:", e)
             return False
 
 
 def get_raw_block(block_id):
-    """The text of a printout, from flash or from RAM. None if it is gone."""
+    """The text of a printout, from flash or from RAM. None if it is gone.
+
+    A packed text is unpacked. It is given only if it has the CRC-32 of the
+    text that the gauge sent.
+    """
     text = _ram_text.get(block_id)
     if text is not None:
         return text
-    for k in (1, 0):
-        if block_id in _texts[k]:
-            try:
-                f = open(_TEXT_NAMES[k], "rb")
-            except OSError:
-                continue
-            try:
-                pos = 0
-                while True:
-                    h = _read_head(f)
-                    if h is None:
-                        break
-                    if h[0] == 84 and h[1] == block_id:
-                        return f.read(h[2])
-                    pos += 16 + h[2]
-                    f.seek(pos)
-            except OSError:
-                pass
-            finally:
-                f.close()
-    return None
+    n = _text_part(block_id)
+    if n < 0:
+        return None
+    try:
+        f = open(_text_name(n), "rb")
+    except OSError:
+        return None
+    try:
+        found = None
+        places = None if n > _log_last else []      # a closed part: where its shapes are
+        f.seek(0, 2)
+        size = f.tell()
+        pos = 0
+        while pos < size:
+            f.seek(pos)
+            h = _read_head(f)
+            if h is None or pos + 16 + h[2] > size:
+                break               # the end of the records, or damage: no record behind it counts
+            if h[0] == 83:
+                if places is not None:
+                    places.append(pos)
+            elif h[1] == block_id:
+                found = None if h[0] == 68 else (h[0], pos + 16, h[2])
+            pos += 16 + h[2]
+        if found is None:
+            return None
+        f.seek(found[1])
+        data = f.read(found[2])
+        if found[0] == 84:
+            return data         # a text from older firmware: as it is, it has no CRC
+        if found[0] == 82:
+            text = data[4:]     # stored as it is
+        else:
+            if places is None:
+                shapes = _shapes
+            else:
+                # Read the shapes that this text uses.
+                shapes = [None] * len(places)
+                for i in data[5:5 + data[4]]:
+                    if shapes[i] is None:
+                        f.seek(places[i])
+                        shapes[i] = f.read(_read_head(f)[2])
+            text = _reader().unpack(data[4:], shapes)
+        # The check: this must be the text that the gauge sent.
+        if text is None or binascii.crc32(text) & 0xFFFFFFFF != int.from_bytes(data[:4], "little"):
+            return None
+        return text
+    except Exception as e:
+        print("text", block_id, "not read:", e)
+        return None
+    finally:
+        f.close()
 
 
 def _delete_text(block_id):
     """Take the text of one printout out of the store."""
+    global _text_size
     if block_id in _ram_text:
         del _ram_text[block_id]
-    for k in (0, 1):
-        if block_id in _texts[k]:
-            _texts[k].remove(block_id)
-            mark = "D{:08d} 00000\n".format(block_id).encode()
-            again = True
-            while True:
-                try:
-                    with open(_TEXT_NAMES[k], "ab") as f:
-                        f.write(mark)
-                    break
-                except OSError as e:
-                    if again and _freed_space(e):
-                        again = False
-                        continue
-                    # The flash is full, and the log has no part to remove.
-                    # The text is out of the list in RAM, and no row shows
-                    # it. The next start lists it again.
-                    print("delete: the text store did not change:", e)
-                    break
+    if block_id in _text_ids:
+        _text_ids.remove(block_id)
+    mark = "D{:08d} 00000\n".format(block_id).encode()
+    again = True
+    while True:
+        n = _text_part(block_id)
+        if n < 0:
+            return
+        try:
+            with open(_text_name(n), "ab") as f:
+                f.write(mark)
+            if n > _log_last:
+                _text_size += 16
+            return
+        except OSError as e:
+            if again and _freed_space(e):
+                again = False
+                continue
+            # The flash is full, and there is no part to remove. No row
+            # shows this text, but the next start finds it again.
+            print("delete: the text store did not change:", e)
+            return
 
 
 def _alloc_block_id():
@@ -838,9 +1085,7 @@ def log_block(lines, raw_bytes, dashed, head=0):
     import utime
     if not lines:
         return
-    # The text goes to flash first. It is safe even if the parser fails.
     bid = _alloc_block_id()
-    saved = save_raw_block(bid, raw_bytes)
     now = utime.ticks_ms()
     try:
         rows = _reader().parse(lines, dashed, head)
@@ -863,6 +1108,9 @@ def log_block(lines, raw_bytes, dashed, head=0):
         print("capture error:", last_error)
         rows = [{"type": "other", "note": lines[0].strip("* ")[:40]}]
 
+    # The text goes to flash before its rows, also if the parser failed.
+    _fit_parts(len(rows), len(raw_bytes))
+    saved = save_raw_block(bid, raw_bytes)
     for row in rows:
         _store(row, bid, saved, raw_bytes)
 

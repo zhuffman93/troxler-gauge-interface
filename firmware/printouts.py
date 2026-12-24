@@ -14,6 +14,9 @@
 # printout set its type, not the way it ends.
 #
 # This module has no hardware imports. It runs the same on a PC.
+#
+# The last part of this module packs the text of a printout for the store,
+# with no change to the text. See pack().
 
 # Labels are in upper case with no spaces.
 _CAL_MARKS = ("CALIBRATIONCONSTANTS", "CALIBRATIONDATE", "CALIBRATIONNUMBER", "MIXID:")
@@ -389,3 +392,130 @@ def parse(lines, dashed=False, head=0):
         if "gauge_date" not in d and d.get("print_date"):
             d["gauge_date"] = d["print_date"]
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Packing of a printout text for the store
+# ---------------------------------------------------------------------------
+#
+# The unit keeps the text of each printout exactly as the gauge sent it. To
+# keep many of them in the small flash, a text is stored packed, as a ZIP
+# file stores a document. unpack() gives each byte back.
+#
+# Most lines of a printout differ from other printouts only in their
+# numbers. So a line is stored as two things:
+#   - its shape: the line with each group of digits taken out. Each shape is
+#     stored one time in a file of the store, and it has a number there.
+#   - its digits.
+# A text is the list of the shape numbers of its lines, and all its digits.
+#
+# This is not a printout made new from values. No value is read here, and
+# no layout is known here. Each byte that is not a digit stays in its shape,
+# in its place: spaces, line ends inside a line, bytes of noise.
+#
+# pack() refuses a text that it cannot give back byte for byte, and
+# main.save_raw_block() also unpacks each packed text and compares it with
+# the text of the gauge before it writes it. A text that is refused is
+# stored as it is.
+
+MARK = 1        # in a shape: a group of 1 to 15 digits was here
+
+
+def pack(text, shapes, room):
+    """Pack the text of one printout.
+
+    shapes: the shapes that the file of the store has, in the order of their
+    numbers. room: how many more shapes the file can take.
+    Gives (packed bytes, list of the new shapes), or None if this text must
+    be stored as it is.
+
+    The packed bytes: the number of lines, then one shape number for each
+    line, then the digits. Each group of digits is its count (1 to 15) and
+    then its digits, each in half a byte.
+    """
+    if text[-2:] != b"\r\n":
+        return None
+    lines = text[:-2].split(b"\r\n")
+    if len(lines) > 255:
+        return None
+    new = []
+    numbers = bytearray()       # the shape number of each line
+    halves = bytearray()        # the digits: one half byte in each item
+    for line in lines:
+        shape = bytearray()
+        count = 0               # digits in the open group
+        at = 0                  # the item of halves that gets its count
+        for c in line:
+            if 48 <= c <= 57:
+                if count == 15:
+                    halves[at] = 15
+                    count = 0
+                if count == 0:
+                    shape.append(MARK)
+                    at = len(halves)
+                    halves.append(0)
+                halves.append(c - 48)
+                count += 1
+            elif c == MARK:
+                return None     # the text has the byte that marks a group
+            else:
+                if count:
+                    halves[at] = count
+                    count = 0
+                shape.append(c)
+        if count:
+            halves[at] = count
+        shape = bytes(shape)
+        try:
+            i = shapes.index(shape)
+        except ValueError:
+            try:
+                i = len(shapes) + new.index(shape)
+            except ValueError:
+                if len(new) >= room:
+                    return None
+                i = len(shapes) + len(new)
+                new.append(shape)
+        if i > 255:
+            return None
+        numbers.append(i)
+    if len(halves) & 1:
+        halves.append(0)
+    digits = bytearray(len(halves) >> 1)
+    for k in range(len(digits)):
+        digits[k] = halves[2 * k] << 4 | halves[2 * k + 1]
+    return bytes([len(lines)]) + bytes(numbers) + bytes(digits), new
+
+
+def unpack(packed, shapes):
+    """The text of a printout from its packed bytes.
+
+    shapes: the shapes of the file of the store, by their numbers. Gives
+    None if the bytes are not a packed text of these shapes.
+    """
+    try:
+        n = packed[0]
+        k = 2 * (1 + n)         # the number of the next half byte
+        out = bytearray()
+        for i in range(n):
+            for c in shapes[packed[1 + i]]:
+                if c == MARK:
+                    count = packed[k >> 1] & 15 if k & 1 else packed[k >> 1] >> 4
+                    k += 1
+                    if count == 0:
+                        return None
+                    for _ in range(count):
+                        d = packed[k >> 1] & 15 if k & 1 else packed[k >> 1] >> 4
+                        k += 1
+                        if d > 9:
+                            return None
+                        out.append(48 + d)
+                else:
+                    out.append(c)
+            out.append(13)
+            out.append(10)
+        if (k + 1) >> 1 != len(packed) or (k & 1 and packed[k >> 1] & 15):
+            return None         # bytes are left over, or bytes are missing
+        return bytes(out)
+    except (IndexError, TypeError):
+        return None

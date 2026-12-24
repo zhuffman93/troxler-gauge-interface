@@ -159,7 +159,7 @@ A printout that has calibration lines and a `%Asphalt` value gives two rows on t
 
 A project printout can have one header and many samples. Each sample is one row. A sample with no header gets the project number from the header before it, if the two are less than 15 seconds apart.
 
-The firmware keeps the text of the newest 50 printouts or more on flash. The dashboard shows that text and prints it again. See "Printout text files".
+The firmware keeps the text of each printout that has a row in the log. The dashboard shows that text and prints it again. See "Printout text files".
 
 ## Parsed fields
 
@@ -238,17 +238,56 @@ A log from older firmware has a header line with fewer columns. The firmware doe
 
 ## Printout text files
 
-The firmware keeps the printout texts in `texts.bin`. A new text goes to the end of this file. When the file holds 50 texts, the firmware gives it the name `texts_old.bin` and starts a new `texts.bin`. This removes the `texts_old.bin` that was there before.
+The firmware keeps the text of each printout that has a row in the log. A text holds the lines of the printout as the gauge sent them. Each line ends with CR and LF.
 
-A file is a sequence of records. Each record starts with a head line of 16 bytes:
+The text store has parts with the same numbers as the parts of the log. `texts.bin` holds the texts for the rows in `readings.csv`. `texts_<n>.bin` holds the texts for the rows in `readings_<n>.csv`. The firmware closes the two open files together. When the flash is full, it removes the two files of the oldest part together.
 
-| Head line | Meaning |
-|-----------|---------|
-| `T00000012 00431` and a line feed | The text of printout 12 follows. It has 431 bytes. |
-| `D00000012 00000` and a line feed | The text of printout 12 is deleted. No bytes follow. |
+A file is a sequence of records. Each record starts with a head line of 16 bytes. The head line has these items:
 
-The number of a printout is its `block_id` in the log. A text holds the lines of the printout as the gauge sent them. Each line ends with CR and LF.
+1. One letter for the type of the record.
+2. The number of the printout: 8 digits.
+3. A space.
+4. The number of bytes that follow the head line: 5 digits.
+5. A line feed.
 
-The firmware does not change a record. To delete a text, it adds a `D` line to the file that holds the text.
+| Letter | Record |
+|--------|--------|
+| `C` | The text of a printout, packed. The bytes start with the CRC-32 of the text. |
+| `R` | The text of a printout in its original form. The bytes start with the CRC-32 of the text. |
+| `S` | One shape of this file. The number in the head line is the shape number: 0, 1, 2, and more. |
+| `D` | The text of this printout is deleted. No bytes follow. |
+| `T` | A text from older firmware, in its original form and with no CRC-32. |
 
-Firmware v1.0.0 kept each text in a file of its own, `raw_<block_id>.bin`. Newer firmware moves these texts to `texts.bin` at its first start.
+The number of a printout is its `block_id` in the log. The firmware does not change a record. To delete a text, it adds a `D` record to the file that holds the text.
+
+### Packed texts
+
+A packed text is the same text in fewer bytes. It is not a printout that the firmware makes from values. The firmware does not use the values or the layout of a printout to pack it.
+
+Most lines of a printout are different from other printouts only in their digits. Thus the firmware stores a line as two items:
+
+- The shape of the line. This is the line with each group of digits replaced by the byte 1. One group has 1 to 15 digits. Each shape is in the file one time, as an `S` record.
+- The digits of the line.
+
+The bytes of a `C` record are, in this sequence:
+
+1. The CRC-32 of the text: 4 bytes, the low byte first.
+2. The number of lines: 1 byte.
+3. The shape number of each line: 1 byte for each line.
+4. The digits: 4 bits for each item. For each group of digits, the items are the number of digits and then the digits. If the number of items is odd, one item with the value 0 follows.
+
+To get the text, replace each byte 1 in the shape of each line with the digits of the next group. Then put CR and LF after each line.
+
+The firmware does these checks:
+
+- It packs a text only if the text ends with CR and LF, has no byte 1, and has 255 lines or fewer.
+- It does not pack a text of more than 2000 bytes. The usual printouts have fewer than 700 bytes.
+- If the packing fails for any reason, it writes an `R` record.
+- Before it writes a `C` record, it unpacks the packed text and compares all bytes with the text from the gauge. If they are not the same, it writes an `R` record.
+- When it reads a `C` record or an `R` record, it calculates the CRC-32 of the text. If the CRC-32 is not the one in the record, it gives no text.
+
+### Texts from older firmware
+
+Firmware v1.0.0 kept each text in a file of its own, `raw_<block_id>.bin`. The firmware moves these texts to `texts.bin` at its first start.
+
+Older firmware from this repository kept the newest texts in `texts.bin` and `texts_old.bin`, with `T` records. The firmware reads these records as they are. It gives `texts_old.bin` the name of a closed part.

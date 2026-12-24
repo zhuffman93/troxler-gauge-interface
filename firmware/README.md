@@ -14,7 +14,7 @@ This folder holds the MicroPython firmware for the Raspberry Pi Pico W. The firm
 Copy these eight files to the root of the Pico file system:
 
 - `main.py` : serial capture, storage, and start of the web server
-- `printouts.py` : reads the gauge printouts and finds their type and their values
+- `printouts.py` : reads the gauge printouts and finds their type and their values. It also packs the printout texts for storage.
 - `web.py` : data endpoints of the dashboard
 - `dashboard.html` : the dashboard page
 - `settings.html` : the settings page
@@ -27,7 +27,7 @@ To make `config.json`, copy `config.example.json` and change the values.
 The firmware makes its data files in the same place:
 
 - `readings.csv` and `readings_1.csv`, `readings_2.csv`, and more : the log, with one line for each row of the dashboard
-- `texts.bin` and `texts_old.bin` : the texts of the newest printouts, for View and Reprint
+- `texts.bin` and `texts_1.bin`, `texts_2.bin`, and more : the text of each printout in the log, for View and Reprint
 
 An update does not change these files. "Clear log" on the dashboard removes them.
 
@@ -111,11 +111,18 @@ Each row has three buttons:
 
 The storage bar shows the flash space of the readings: the log and the stored printout texts. The firmware files are not in these figures.
 
-The unit keeps the text of the newest 50 printouts or more. All texts are in one file, `texts.bin`. When this file holds 50 texts, the firmware gives it the name `texts_old.bin` and starts a new `texts.bin`. The texts of 50 result printouts use approximately 20 KB of flash.
+The unit keeps the text of each printout that has a row in the log. View and Reprint show that text: each character as the gauge sent it.
 
-When you delete a row, the unit also deletes the text of its printout. The flash space of that text becomes free later, when the firmware replaces `texts_old.bin`.
+The unit stores each text in a packed form, as a ZIP file stores a document. The unit does not make a printout from values. These checks make sure that you get the text of the gauge:
 
-The log holds approximately 5,500 rows. When the storage is full, the unit deletes the oldest part of the log and continues. One part has approximately 290 rows. The storage bar then shows a note. To keep all rows, download the CSV file before the storage is full.
+- Before the unit stores a packed text, it unpacks the text and compares it with the text from the gauge. If one character is different, the unit stores the text in its original form.
+- Each stored text has a checksum. If a stored text is damaged, the unit shows no text for that row.
+
+The unit holds approximately 3,400 result printouts with their texts. When the storage is full, the unit deletes the oldest part of the log and the texts of that part, and continues. One part has approximately 280 rows. The storage bar then shows a note. To keep all rows, download the CSV file before the storage is full.
+
+When you delete a row, the unit also deletes the text of its printout. The flash space of that text becomes free later, when the unit removes that part of the log.
+
+The dashboard shows the newest 20 rows. To see the text of an older printout, find its `block_id` in the CSV file. Then open `http://<IP>/api/export/selected?ids=12`, with the `block_id` in the place of 12.
 
 If the dashboard shows "Storage is full", the unit found no old part of the log to delete. Download the CSV file, then use "Clear log".
 
@@ -126,6 +133,7 @@ The firmware also has data endpoints:
 - `http://<IP>/api/sessions` : the newest 50 rows, as JSON
 - `http://<IP>/api/latest` : the newest result, as JSON
 - `http://<IP>/api/export` : the log, as a CSV file
+- `http://<IP>/api/export/selected?ids=12,13` : the texts of the printouts with these `block_id` numbers, as a page
 
 ## If a test does not show on the dashboard
 
