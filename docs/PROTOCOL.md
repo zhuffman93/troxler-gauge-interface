@@ -159,7 +159,7 @@ A printout that has calibration lines and a `%Asphalt` value gives two rows on t
 
 A project printout can have one header and many samples. Each sample is one row. A sample with no header gets the project number from the header before it, if the two are less than 15 seconds apart.
 
-The firmware keeps the text of the newest 50 printouts on flash. The dashboard shows that text and prints it again.
+The firmware keeps the text of the newest 50 printouts or more on flash. The dashboard shows that text and prints it again. See "Printout text files".
 
 ## Parsed fields
 
@@ -229,3 +229,20 @@ A column stays empty if the printout does not have that value. The `note` column
 The file holds all rows until you clear the log. The dashboard shows the newest rows.
 
 When you delete a row on the dashboard, the firmware writes spaces over its line in the file. The CSV download does not include these lines. At the next start, the firmware removes them from the file.
+
+## Printout text files
+
+The firmware keeps the printout texts in `texts.bin`. A new text goes to the end of this file. When the file holds 50 texts, the firmware gives it the name `texts_old.bin` and starts a new `texts.bin`. This removes the `texts_old.bin` that was there before.
+
+A file is a sequence of records. Each record starts with a head line of 16 bytes:
+
+| Head line | Meaning |
+|-----------|---------|
+| `T00000012 00431` and a line feed | The text of printout 12 follows. It has 431 bytes. |
+| `D00000012 00000` and a line feed | The text of printout 12 is deleted. No bytes follow. |
+
+The number of a printout is its `block_id` in the log. A text holds the lines of the printout as the gauge sent them. Each line ends with CR and LF.
+
+The firmware does not change a record. To delete a text, it adds a `D` line to the file that holds the text.
+
+Firmware v1.0.0 kept each text in a file of its own, `raw_<block_id>.bin`. Newer firmware moves these texts to `texts.bin` at its first start.

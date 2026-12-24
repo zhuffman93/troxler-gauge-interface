@@ -24,6 +24,13 @@ Copy these eight files to the root of the Pico file system:
 
 To make `config.json`, copy `config.example.json` and change the values.
 
+The firmware makes its data files in the same place:
+
+- `readings.csv` : the log, with one line for each row of the dashboard
+- `texts.bin` and `texts_old.bin` : the texts of the newest printouts, for View and Reprint
+
+An update does not change these files. "Clear log" on the dashboard removes them.
+
 This folder and the release zip include `microdot.py`. You do not need a separate download. It is microdot v2.6.2 by Miguel Grinberg, under the MIT license. `LICENSE-microdot.txt` holds the license notice.
 
 This copy of `microdot.py` has no docstrings. The code is the same as in the original file. MicroPython then needs approximately 24 KB less memory at the start. To make this copy from a different microdot version, use `tools/strip_docstrings.py`.
@@ -44,12 +51,14 @@ This copy of `microdot.py` has no docstrings. The code is the same as in the ori
 2. Copy these six files to the Pico with Thonny: `main.py`, `printouts.py`, `web.py`, `dashboard.html`, `settings.html`, and `microdot.py`.
 3. Press Ctrl+D in the Shell.
 
-The stored printouts and `config.json` stay on the Pico.
+The log, the stored printout texts, and `config.json` stay on the Pico.
 
 A unit with firmware v1.0.0 has no `printouts.py`, no `dashboard.html`, and no `settings.html`. Its `microdot.py` is the copy with docstrings, which needs more memory at the start. Copy all six files:
 
 - If the Shell shows `ImportError: no module named 'printouts'`, `printouts.py` is not on the Pico.
 - If the dashboard shows `The file dashboard.html is not on the Pico`, copy that file to the Pico.
+
+Firmware v1.0.0 kept each printout text in a file of its own (`raw_0.bin`, `raw_1.bin`, and more). At the first start after the update, the firmware moves these texts into `texts.bin`. It then removes the old files. That start takes a few seconds longer.
 
 ## Memory
 
@@ -100,7 +109,13 @@ Each row has three buttons:
 - **Reprint** sends that text to a printer of the computer.
 - The red **X** at the end of the row deletes that row from the log. "Clear log" deletes all rows.
 
-The storage bar shows the flash space of the readings: the log and the stored printouts. The firmware files are not in these figures. The flash keeps each file in blocks of 4 KB, so each stored printout uses 4 KB. The unit keeps the text of the newest 50 printouts.
+The storage bar shows the flash space of the readings: the log and the stored printout texts. The firmware files are not in these figures.
+
+The unit keeps the text of the newest 50 printouts or more. All texts are in one file, `texts.bin`. When this file holds 50 texts, the firmware gives it the name `texts_old.bin` and starts a new `texts.bin`. The texts of 50 result printouts use approximately 20 KB of flash.
+
+When you delete a row, the unit also deletes the text of its printout. The flash space of that text becomes free later, when the firmware replaces `texts_old.bin`.
+
+If the storage is full, the unit cannot delete a single row. Download the CSV file, then use "Clear log".
 
 "Download CSV" gives the full log as a file. `docs/PROTOCOL.md` lists the columns.
 

@@ -46,9 +46,17 @@ sessions = []
 MAX_SESSIONS = 50
 LOG_FILE = "readings.csv"
 LOG_TMP = "readings.tmp"
-MAX_RAW_BLOCKS = 50
 
-_raw_blocks = []   # ids of the printouts whose text is on flash, newest last
+# The text store: the texts of the newest printouts, for View and Reprint.
+# See "Stored printout texts" below.
+TEXT_FILE = "texts.bin"         # new texts go to the end of this file
+TEXT_OLD = "texts_old.bin"      # the file before it
+TEXTS_PER_FILE = 50
+_TEXT_NAMES = (TEXT_OLD, TEXT_FILE)
+_texts = [[], []]  # ids of the texts on flash: [in texts_old.bin, in texts.bin]
+_text_count = 0    # texts in texts.bin, the deleted ones too
+_rec = bytearray(16)   # the head line of one record in a file of the store
+
 _next_block_id = 0
 _ram_text = {}     # id -> text of a printout that did not go to flash (flash full)
 MAX_RAM_TEXT = 8
@@ -66,12 +74,17 @@ _led = Pin("LED", Pin.OUT)
 _storage = None    # the answer of storage(), until a file of the readings changes
 
 
+def _is_v100_text(name):
+    """True for a text file of firmware v1.0.0: raw_<id>.bin, one for each printout."""
+    return name.startswith("raw_") and name.endswith(".bin")
+
+
 def storage():
     """The flash space of the readings: (bytes used, bytes in total).
 
-    Only the log and the stored printouts count as used. The total is that
-    space plus the free space, so the firmware files are in neither figure.
-    A file needs whole blocks of flash: a printout of 300 bytes uses one
+    Only the log and the stored printout texts count as used. The total is
+    that space plus the free space, so the firmware files are in neither
+    figure. A file needs whole blocks of flash: a file of 300 bytes uses one
     block of 4 KB. Only a file of 128 bytes or less needs no block.
     """
     global _storage
@@ -82,7 +95,7 @@ def storage():
             used = 0
             for entry in uos.ilistdir("/"):
                 name = entry[0]
-                if name == LOG_FILE or name == LOG_TMP or (name.startswith("raw_") and name.endswith(".bin")):
+                if name in (LOG_FILE, LOG_TMP, TEXT_FILE, TEXT_OLD) or _is_v100_text(name):
                     size = entry[3] if len(entry) > 3 else uos.stat(name)[6]
                     used += size if size <= 128 else ((size + bs - 1) // bs) * bs
             _storage = (used, used + bs * st[3])
@@ -297,122 +310,271 @@ def _blank_line(line):
 
 
 def delete_rows(keys):
-    """Delete rows of the log. Returns the number of rows deleted.
+    """Delete rows of the log. Gives (rows deleted, True if a row stays).
 
-    A key is "<block id>-<type>", for example "12-result". Each row goes out
-    of the list in RAM, and its line in readings.csv becomes spaces. The next
-    start removes such lines from the file. The text of the printout goes
-    off the flash if no other row is from the same printout.
+    A key is "<block id>-<type>", for example "12-result". The line of the
+    row in readings.csv becomes spaces, and the next start removes such
+    lines from the file. Then the row goes out of the list in RAM. The text
+    of the printout is deleted too, if no other row is from that printout.
+
+    The file system needs a free block to change a file. If the flash is
+    full, the line cannot change. The row then stays: a row that is only out
+    of the list in RAM comes back at the next start.
     """
     col = CSV_FIELDS.index("block_id")
-    lines = []      # the rows to delete
-    gone = []       # the block ids of their printouts
+    count = 0
+    stays = False
+    gone = []       # the block ids of the deleted rows
     for i in range(len(sessions) - 1, -1, -1):
         parts = sessions[i].split(",")
         bid = parts[col] if len(parts) > col else ""
         if bid + "-" + parts[0] in keys:
-            lines.append(sessions.pop(i))
+            try:
+                _blank_line(sessions[i])
+            except OSError as e:
+                print("delete: the log file did not change:", e)
+                stays = True
+                continue
+            sessions.pop(i)
             gone.append(bid)
-    if not lines:
-        return 0
-    # A calibration and a result can come from one printout. Its text stays
-    # while one of the two rows is there.
-    for line in sessions:
-        parts = line.split(",")
-        if len(parts) > col and parts[col] in gone:
-            gone = [bid for bid in gone if bid != parts[col]]
-    # The texts go first. That gives free blocks, and the change of the log
-    # file needs a free block when the flash is full.
-    for bid in gone:
-        if bid.isdigit():
-            bid = int(bid)
-            if bid in _raw_blocks:
-                _raw_blocks.remove(bid)
-                try:
-                    uos.remove(_raw_block_path(bid))
-                except OSError:
-                    pass
-            if bid in _ram_text:
-                del _ram_text[bid]
-    for line in lines:
-        try:
-            _blank_line(line)
-        except OSError as e:
-            # The row is out of the list, but it comes back at the next start.
-            print("delete: the log file did not change:", e)
-    _changed()
-    gc.collect()
-    return len(lines)
+            count += 1
+    if count:
+        # A calibration and a result can come from one printout. Its text
+        # stays while one of the two rows is there.
+        for line in sessions:
+            parts = line.split(",")
+            if len(parts) > col and parts[col] in gone:
+                gone = [bid for bid in gone if bid != parts[col]]
+        for bid in gone:
+            if bid.isdigit():
+                _delete_text(int(bid))
+        _changed()
+        gc.collect()
+    return count, stays
 
 
 def clear_log():
-    """Delete all rows and all stored printouts."""
-    global log_full, _next_block_id
+    """Delete all rows and all stored printout texts."""
+    global log_full
     sessions.clear()
     log_full = False
-    for bid in _raw_blocks:
-        try:
-            uos.remove(_raw_block_path(bid))
-        except OSError:
-            pass
-    _raw_blocks.clear()
     _ram_text.clear()
-    _next_block_id = 0
-    for name in (LOG_FILE, LOG_TMP):
+    names = [LOG_FILE, LOG_TMP, TEXT_FILE, TEXT_OLD]
+    try:
+        # Text files of firmware v1.0.0 that the start did not move to the store.
+        names.extend([name for name in uos.listdir("/") if _is_v100_text(name)])
+    except OSError:
+        pass
+    for name in names:
         try:
             uos.remove(name)
         except OSError:
             pass
+    # Read the state of the store from the flash: no texts, and the ids
+    # start at 0 again. If a file of the store could not be removed, its
+    # texts stay known, and no new printout gets one of their ids.
+    load_raw_blocks()
     _changed()
 
 
 # ---------------------------------------------------------------------------
-# Raw block storage (rolling 50, for exact reprints)
+# Stored printout texts (for View and Reprint)
 # ---------------------------------------------------------------------------
+#
+# The text of each printout (its lines as the gauge sent them) goes to the
+# end of one file, texts.bin. When that file holds TEXTS_PER_FILE texts, it
+# gets the name texts_old.bin and a new texts.bin starts. The texts_old.bin
+# before it goes off the flash. So the flash always has the newest
+# TEXTS_PER_FILE texts, and at most two times as many.
+#
+# One file for many texts saves flash. A file above 128 bytes uses whole
+# blocks of 4 KB, also when the printout has only 400 bytes.
+#
+# A record in the file is a head line of 16 bytes, then the text:
+#     T00000012 00431\n    the text of printout 12 follows, 431 bytes
+#     D00000012 00000\n    the text of printout 12 is deleted
+#
+# A file only grows at its end. A change in the middle of a file is slow on
+# the file system of the Pico (it writes the rest of the file again), and
+# the capture of the gauge waits during a write. So a delete adds a "D" line
+# to the file of the text and does not touch the text. The text goes off the
+# flash with its file.
 
-def _raw_block_path(block_id):
-    return "raw_{}.bin".format(block_id)
+def text_ids():
+    """The ids of the printouts whose text is on flash."""
+    return _texts[0] + _texts[1]
+
+
+def _read_head(f):
+    """Read the head line of the next record in a file of the store.
+
+    Gives (kind, id, length of the text). Gives None if no good head line
+    follows: the end of the file, or damage.
+    """
+    if f.readinto(_rec) != 16 or _rec[9] != 32 or _rec[15] != 10:
+        return None
+    kind = _rec[0]
+    if kind != 84 and kind != 68:       # "T" and "D"
+        return None
+    bid = n = 0
+    for i in range(1, 15):
+        if i != 9:
+            digit = _rec[i] - 48
+            if digit < 0 or digit > 9:
+                return None
+            if i < 9:
+                bid = bid * 10 + digit
+            else:
+                n = n * 10 + digit
+    return kind, bid, n
+
+
+def _list_texts(name):
+    """Read all head lines of one file of the store.
+
+    Gives the ids of its texts (not the deleted ones), the number of its
+    text records, its largest id, and False if the file has damage.
+    """
+    ids = []
+    count = 0
+    top = -1
+    good = True
+    try:
+        f = open(name, "rb")
+    except OSError:
+        return ids, count, top, good
+    try:
+        f.seek(0, 2)
+        size = f.tell()
+        pos = 0
+        while pos < size:
+            f.seek(pos)
+            h = _read_head(f)
+            if h is None or pos + 16 + h[2] > size:
+                good = False
+                break
+            if h[1] > top:
+                top = h[1]
+            if h[0] == 84:
+                count += 1
+                if h[1] not in ids:
+                    ids.append(h[1])
+            elif h[1] in ids:
+                ids.remove(h[1])
+            pos += 16 + h[2]
+    finally:
+        f.close()
+    return ids, count, top, good
 
 
 def load_raw_blocks():
-    global _raw_blocks, _next_block_id
+    """Read the state of the text store from the flash.
+
+    For the start, and after "Clear log".
+    """
+    global _text_count, _next_block_id
     try:
-        files = uos.listdir("/")
-        ids = []
-        for fname in files:
-            if fname.startswith("raw_") and fname.endswith(".bin"):
-                try:
-                    ids.append(int(fname[4:-4]))
-                except ValueError:
-                    pass
-        ids.sort()
-        _raw_blocks[:] = ids
-        if _raw_blocks:
-            _next_block_id = _raw_blocks[-1] + 1
-        # A row can have an id with no file (the flash was full, or the file
+        old = _list_texts(TEXT_OLD)
+        new = _list_texts(TEXT_FILE)
+        _texts[0] = old[0]
+        _texts[1] = new[0]
+        # A file with damage gets no more texts: a text behind the damage
+        # could not be found again. The next text then starts a new file.
+        _text_count = new[1] if new[3] else TEXTS_PER_FILE
+        # A new printout never gets an id that is in the store, also not the
+        # id of a deleted text.
+        _next_block_id = max(old[2], new[2]) + 1
+        # A row can have an id with no text (the flash was full, or the text
         # is gone). Never give such an id to a new printout.
         col = CSV_FIELDS.index("block_id")
         for line in sessions:
             parts = line.split(",")
-            if len(parts) > col and parts[col].isdigit() and int(parts[col]) >= _next_block_id:
+            if len(parts) > col and parts[col].isdigit() and len(parts[col]) < 9 and int(parts[col]) >= _next_block_id:
                 _next_block_id = int(parts[col]) + 1
-        print("loaded", len(_raw_blocks), "raw blocks from flash")
+        _move_v100_texts()
+        print("loaded", len(_texts[0]) + len(_texts[1]), "printout texts from flash")
     except Exception as e:
         print("load_raw_blocks error:", e)
 
 
-def save_raw_block(block_id, raw_bytes):
-    """Write one printout to flash. Returns True if the file is on flash."""
-    try:
-        with open(_raw_block_path(block_id), "wb") as f:
-            f.write(raw_bytes)
-        _raw_blocks.append(block_id)
-        if len(_raw_blocks) > MAX_RAW_BLOCKS:
-            old = _raw_blocks.pop(0)
+def _move_v100_texts():
+    """Move the texts of firmware v1.0.0 to the store.
+
+    That firmware has one file for each text, raw_<id>.bin. This runs at the
+    first start after an update from v1.0.0.
+    """
+    global _next_block_id
+    found = []
+    for name in uos.listdir("/"):
+        if _is_v100_text(name) and name[4:-4].isdigit() and len(name) < 17:
+            found.append((int(name[4:-4]), name))
+    if not found:
+        return
+    found.sort()
+    if found[-1][0] >= _next_block_id:
+        _next_block_id = found[-1][0] + 1
+    moved = 0
+    for bid, name in found:
+        if bid not in _texts[0] and bid not in _texts[1]:
             try:
-                uos.remove(_raw_block_path(old))
-            except OSError:
-                pass
+                with open(name, "rb") as f:
+                    raw = f.read(min(uos.stat(name)[6], TEXT_MAX))
+            except Exception as e:
+                print("text file", name, "not moved:", e)
+                continue
+            if not save_raw_block(bid, raw):
+                if uos.statvfs("/")[3] > 3:
+                    break       # not a full flash: stop. The next start tries again.
+                # The flash is full. The file of this text gives a free block,
+                # so remove it first. If the write fails again, the text is lost.
+                uos.remove(name)
+                if save_raw_block(bid, raw):
+                    moved += 1
+                continue
+            moved += 1
+        # The text is in the store (also after a move that a power cut stopped).
+        uos.remove(name)
+    _changed()
+    gc.collect()
+    print("moved", moved, "printout texts of firmware v1.0.0 to", TEXT_FILE)
+
+
+def _next_text_file():
+    """texts.bin is full: it becomes texts_old.bin, and a new texts.bin starts."""
+    global _text_count
+    try:
+        uos.rename(TEXT_FILE, TEXT_OLD)     # this takes the place of the old file
+    except OSError:
+        # A file system that does not put a file in the place of another one.
+        try:
+            uos.remove(TEXT_OLD)
+        except OSError:
+            pass
+        try:
+            uos.rename(TEXT_FILE, TEXT_OLD)
+        except OSError:
+            return      # texts.bin stays as it is, and it gets the next text too
+    _texts[0] = _texts[1]
+    _texts[1] = []
+    _text_count = 0
+
+
+def save_raw_block(block_id, raw_bytes):
+    """Put the text of one printout in the store. True if it is on flash."""
+    global _text_count
+    try:
+        head = "T{:08d} {:05d}\n".format(block_id, len(raw_bytes)).encode()
+        if len(head) != 16:
+            return False        # the id or the text is too large for a head line
+        if _text_count >= TEXTS_PER_FILE:
+            _next_text_file()
+        # If the flash is full, a write fails. The file system then keeps the
+        # file as it was: no part of the record stays in it.
+        with open(TEXT_FILE, "ab") as f:
+            f.write(head)
+            f.write(raw_bytes)
+        _text_count += 1
+        _texts[1].append(block_id)
         _changed()
         return True
     except Exception as e:
@@ -422,11 +584,47 @@ def save_raw_block(block_id, raw_bytes):
 
 def get_raw_block(block_id):
     """The text of a printout, from flash or from RAM. None if it is gone."""
-    try:
-        with open(_raw_block_path(block_id), "rb") as f:
-            return f.read()
-    except OSError:
-        return _ram_text.get(block_id)
+    text = _ram_text.get(block_id)
+    if text is not None:
+        return text
+    for k in (1, 0):
+        if block_id in _texts[k]:
+            try:
+                f = open(_TEXT_NAMES[k], "rb")
+            except OSError:
+                continue
+            try:
+                pos = 0
+                while True:
+                    h = _read_head(f)
+                    if h is None:
+                        break
+                    if h[0] == 84 and h[1] == block_id:
+                        return f.read(h[2])
+                    pos += 16 + h[2]
+                    f.seek(pos)
+            except OSError:
+                pass
+            finally:
+                f.close()
+    return None
+
+
+def _delete_text(block_id):
+    """Take the text of one printout out of the store."""
+    if block_id in _ram_text:
+        del _ram_text[block_id]
+    for k in (0, 1):
+        if block_id in _texts[k]:
+            _texts[k].remove(block_id)
+            try:
+                mark = "D{:08d} 00000\n".format(block_id).encode()
+                with open(_TEXT_NAMES[k], "ab") as f:
+                    f.write(mark)
+            except OSError as e:
+                # The flash is full. The text is out of the list in RAM, and
+                # no row shows it. The next start lists it again.
+                print("delete: the text store did not change:", e)
 
 
 def _alloc_block_id():
@@ -570,6 +768,7 @@ def log_block(lines, raw_bytes, dashed, head=0):
 BLOCK_TIMEOUT_MS = 3000   # this much silence ends a printout
 MAX_LINE = 200            # a longer run with no line end is cut into a line
 MAX_BLOCK = 4096          # a longer printout is filed in parts (RAM limit)
+TEXT_MAX = MAX_BLOCK + 512    # a longer text of firmware v1.0.0 is cut to this (RAM limit)
 
 
 def _text(raw_line):

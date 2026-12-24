@@ -167,7 +167,12 @@ function _printIds(ids){
 function deleteRow(key){
   if(!confirm("Delete this row from the log?\nThis cannot be undone.")) return;
   fetch("/api/log/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({rows:[key]})})
-    .then(function(){loadAll();});
+    .then(function(r){return r.json();})
+    .then(function(d){
+      if(d.status==="failed") alert("The unit cannot delete this row: the storage is full.\nDownload the CSV file, then use Clear log.");
+      loadAll();
+    })
+    .catch(function(){loadAll();});
 }
 function clearLog(){
   if(!confirm("Clear all stored readings from flash?\nThis cannot be undone.")) return;

@@ -301,7 +301,7 @@ async def dash_table(request):
     import gc
     m = _main
     sessions = _all_sessions()[:20]  # most recent 20 to keep response small
-    available_ids = set(m._raw_blocks)
+    available_ids = set(m.text_ids())
     gc.collect()
     return Response(_table_parts(sessions, available_ids), headers={"Content-Type": "text/html"})
 
@@ -449,7 +449,7 @@ async def api_debug_raw(request):
             mem = "{} bytes free, {} bytes used".format(gc.mem_free(), gc.mem_alloc())
         except AttributeError:
             mem = "not known"     # only MicroPython has these figures
-        available = set(m._raw_blocks)
+        available = set(m.text_ids())
         last = getattr(m, "rx_last_ms", None)
         if last is None:
             ago = "no byte yet"
@@ -463,7 +463,7 @@ async def api_debug_raw(request):
             "capture errors: {} {}".format(getattr(m, "capture_errors", "?"),
                                            getattr(m, "last_error", "")),
             "",
-            "raw_blocks IDs in memory: " + repr(sorted(available)),
+            "printout texts on flash (ids): " + repr(sorted(available)),
             "all flash files: " + repr(sorted(uos.listdir("/"))),
             "",
             "",
@@ -526,12 +526,17 @@ async def api_log_clear(request):
 
 @app.route("/api/log/delete", methods=["POST"])
 async def api_log_delete(request):
-    """Delete rows. The body is JSON: {"rows": ["12-result", "13-stat_test"]}."""
+    """Delete rows. The body is JSON: {"rows": ["12-result", "13-stat_test"]}.
+
+    The status is "ok", or "failed" if the log file could not change (the
+    flash is full). A row that could not go out of the file stays.
+    """
     rows = (request.json or {}).get("rows")
     count = 0
+    stays = False
     if isinstance(rows, list):
-        count = _main.delete_rows([r for r in rows if isinstance(r, str)])
-    return Response('{"status":"ok","deleted":' + str(count) + "}",
+        count, stays = _main.delete_rows([r for r in rows if isinstance(r, str)])
+    return Response('{"status":"' + ("failed" if stays else "ok") + '","deleted":' + str(count) + "}",
                     headers={"Content-Type": "application/json"})
 
 
