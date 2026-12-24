@@ -22,7 +22,7 @@ The board does these tasks:
 - `hardware/` : KiCad project and connector datasheets
 - `enclosure/` : OpenSCAD model, STL files for the base and the lid, and the ZQC logo source
 - `docs/` : gauge protocol notes and wiring guide
-- `tools/` : script that makes the copy of the web framework for the Pico
+- `tools/` : scripts that make the compiled firmware files and the copy of the web framework for the Pico
 
 ## Bill of materials (one unit)
 

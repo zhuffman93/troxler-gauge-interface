@@ -20,3 +20,6 @@ hardware/fab/
 # Installers and stray KiCad artifacts
 *.exe
 *.kicad_pcb.kicad_prl
+
+# Compiled firmware files (tools/build_firmware.py makes them)
+build/

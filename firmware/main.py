@@ -83,6 +83,23 @@ _led = Pin("LED", Pin.OUT)
 
 
 _storage = None    # the answer of storage(), until a file of the readings changes
+# The largest file that needs no block of its own. MicroPython on the Pico
+# mounts its file system (LittleFS) with a program size of 256 bytes. The
+# cache is then 1024 bytes, and the limit is an eighth of a block: 512 bytes.
+INLINE_MAX = 512
+
+
+def _file_blocks(size, bs):
+    """The blocks of flash that a file of this size uses (above INLINE_MAX).
+
+    LittleFS keeps block numbers in a file: none in its first block, and 1
+    to a few in each block behind it. So m blocks hold 8 * (m - 1) bytes
+    less than m * bs, plus 4 bytes for each 1 in the binary form of m - 1.
+    """
+    m = (size + bs - 1) // bs
+    if m * bs - 8 * (m - 1) + 4 * bin(m - 1).count("1") < size:
+        m += 1
+    return m
 
 
 def _is_v100_text(name):
@@ -100,8 +117,9 @@ def storage():
 
     Only the log and the stored printout texts count as used. The total is
     that space plus the free space, so the firmware files are in neither
-    figure. A file needs whole blocks of flash: a file of 300 bytes uses one
-    block of 4 KB. Only a file of 128 bytes or less needs no block.
+    figure. A file needs whole blocks of flash: a file of 600 bytes uses one
+    block of 4 KB. Only a file of 512 bytes or less needs no block: the file
+    system of the Pico keeps such a file in the block of its folder.
     """
     global _storage
     if _storage is None:
@@ -113,7 +131,7 @@ def storage():
                 name = entry[0]
                 if _is_log_file(name) or _is_text_file(name) or _is_v100_text(name):
                     size = entry[3] if len(entry) > 3 else uos.stat(name)[6]
-                    used += size if size <= 128 else ((size + bs - 1) // bs) * bs
+                    used += size if size <= INLINE_MAX else _file_blocks(size, bs) * bs
             _storage = (used, used + bs * st[3])
         except OSError:
             return (0, 0)
@@ -1472,14 +1490,16 @@ async def capture_loop():
 # ---------------------------------------------------------------------------
 
 async def main():
-    # web.py needs this module, to read its lists and its settings. The Pico
-    # runs this file as the start script, so the module has the name __main__
-    # and not "main". "import main" would run the file a second time and
-    # keep a second copy of all its code in RAM.
+    # web.py needs this module, to read its lists and its settings. An import
+    # of this file by its name would run the file a second time and keep a
+    # second copy of all its code in RAM. So take the module that runs now.
+    # As the start script it has the name __main__. As a compiled file it has
+    # the name of that file (see start()).
     if __name__ == "__main__":
         import __main__ as _self
     else:
-        import main as _self
+        import sys
+        _self = sys.modules[__name__]
     import web
     _self._reader()
     for name in ("dashboard.html", "settings.html"):
@@ -1506,5 +1526,42 @@ async def main():
     await web.app.start_server(host="0.0.0.0", port=80, debug=False)
 
 
-if __name__ == "__main__":
+# The modules that the Pico can hold as compiled files (.mpy), with this file.
+COMPILED = ("web", "printouts", "microdot", "captive_portal")
+
+
+def _old_sources():
+    """Compiled firmware: move old source files out of the way.
+
+    MicroPython loads web.py before web.mpy. After a change from source
+    files to compiled files, an old web.py would run in the place of the new
+    web.mpy. Such a file gets the name web.py.old here. MicroPython does not
+    load a file with that name, and no file is deleted.
+    """
+    for name in COMPILED:
+        try:
+            uos.stat(name + ".mpy")
+            uos.stat(name + ".py")
+        except OSError:
+            continue        # not both files: nothing to do
+        try:
+            uos.rename(name + ".py", name + ".py.old")
+            print("WARNING:", name + ".py", "was beside", name + ".mpy. Its new name is", name + ".py.old.")
+        except OSError as e:
+            print("WARNING:", name + ".py", "is beside", name + ".mpy and it did not move:", e)
+
+
+def start():
+    """Run the firmware.
+
+    Source files: the Pico runs this file, main.py, as its start script.
+    Compiled files: this file is gauge.mpy. The Pico runs a main.py of two
+    lines, which imports gauge and calls this function.
+    """
+    if __name__ != "__main__":
+        _old_sources()
     asyncio.run(main())
+
+
+if __name__ == "__main__":
+    start()
