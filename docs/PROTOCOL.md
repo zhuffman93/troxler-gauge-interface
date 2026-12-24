@@ -214,7 +214,7 @@ The firmware finds each value by its label. The position of the line does not ma
 
 ## Log file
 
-The firmware adds one line to `readings.csv` for each row on the dashboard. The CSV download gives this file. The columns are:
+The firmware adds one line to `readings.csv` for each row on the dashboard. The columns are:
 
 ```
 type, gauge_date, gauge_time, logged_date, logged_time, serial_number,
@@ -226,9 +226,15 @@ average_counts, ratio, drift, pass_fail, fit_coeff, a1, a2, a3
 
 A column stays empty if the printout does not have that value. The `note` column holds the title of a cross calibration or of a printout of type other. The `logged_date` and `logged_time` columns show when the unit got the printout, in UTC.
 
-The file holds all rows until you clear the log. The dashboard shows the newest rows.
+The log has parts. `readings.csv` is the open part: a new row goes to its end. When this file has 32 KB (approximately 290 rows), the firmware gives it the name `readings_<n>.csv` and starts a new `readings.csv`. The number `<n>` increases by 1 for each part. Each part starts with a header line.
 
-When you delete a row on the dashboard, the firmware writes spaces over its line in the file. The CSV download does not include these lines. At the next start, the firmware removes them from the file.
+When the flash is full, the firmware removes the part with the lowest number. These are the oldest rows. The firmware always keeps the part with the highest number. The firmware does not write a part again.
+
+The CSV download gives all parts as one file: one header line, then all rows, with the oldest row first. The dashboard shows the newest rows.
+
+When you delete a row on the dashboard, the firmware writes spaces over its line in the file. The CSV download does not include these lines.
+
+A log from older firmware has a header line with fewer columns. The firmware does not change that file. It gives the file the next part number and starts a new `readings.csv`. The new columns are at the end of a row, so rows with fewer columns stay correct in the CSV download.
 
 ## Printout text files
 

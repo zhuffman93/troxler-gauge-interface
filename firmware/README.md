@@ -26,7 +26,7 @@ To make `config.json`, copy `config.example.json` and change the values.
 
 The firmware makes its data files in the same place:
 
-- `readings.csv` : the log, with one line for each row of the dashboard
+- `readings.csv` and `readings_1.csv`, `readings_2.csv`, and more : the log, with one line for each row of the dashboard
 - `texts.bin` and `texts_old.bin` : the texts of the newest printouts, for View and Reprint
 
 An update does not change these files. "Clear log" on the dashboard removes them.
@@ -115,9 +115,11 @@ The unit keeps the text of the newest 50 printouts or more. All texts are in one
 
 When you delete a row, the unit also deletes the text of its printout. The flash space of that text becomes free later, when the firmware replaces `texts_old.bin`.
 
-If the storage is full, the unit cannot delete a single row. Download the CSV file, then use "Clear log".
+The log holds approximately 5,500 rows. When the storage is full, the unit deletes the oldest part of the log and continues. One part has approximately 290 rows. The storage bar then shows a note. To keep all rows, download the CSV file before the storage is full.
 
-"Download CSV" gives the full log as a file. `docs/PROTOCOL.md` lists the columns.
+If the dashboard shows "Storage is full", the unit found no old part of the log to delete. Download the CSV file, then use "Clear log".
+
+"Download CSV" gives all rows of the log as one file. `docs/PROTOCOL.md` lists the columns.
 
 The firmware also has data endpoints:
 

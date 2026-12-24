@@ -44,8 +44,12 @@ printer_uart = UART(1, baudrate=_baud, tx=Pin(4), rx=Pin(5),
 # the dict for one row.
 sessions = []
 MAX_SESSIONS = 50
-LOG_FILE = "readings.csv"
-LOG_TMP = "readings.tmp"
+LOG_FILE = "readings.csv"       # the open part of the log: a new row goes to its end
+LOG_TMP = "readings.tmp"        # a file that older firmware can leave behind
+LOG_PART_BYTES = 32700          # readings.csv is closed at this size (8 blocks of flash)
+_log_first = 1     # the number of the oldest closed part of the log on flash
+_log_last = 0      # the number of the newest closed part. No closed part: below _log_first
+_log_size = -1     # the bytes in readings.csv. -1: not read from the flash yet
 
 # The text store: the texts of the newest printouts, for View and Reprint.
 # See "Stored printout texts" below.
@@ -95,7 +99,7 @@ def storage():
             used = 0
             for entry in uos.ilistdir("/"):
                 name = entry[0]
-                if name in (LOG_FILE, LOG_TMP, TEXT_FILE, TEXT_OLD) or _is_v100_text(name):
+                if _is_log_file(name) or name == TEXT_FILE or name == TEXT_OLD or _is_v100_text(name):
                     size = entry[3] if len(entry) > 3 else uos.stat(name)[6]
                     used += size if size <= 128 else ((size + bs - 1) // bs) * bs
             _storage = (used, used + bs * st[3])
@@ -108,11 +112,6 @@ def _changed():
     """A file of the readings changed: storage() must count again."""
     global _storage
     _storage = None
-
-
-def _storage_pct():
-    used, total = storage()
-    return used * 100 // total if total else 0
 
 
 def _blink_warning(times=3, on_ms=80, off_ms=80, pause_ms=600):
@@ -175,48 +174,94 @@ def _csv_to_session(line):
     return s
 
 
-def _rewrite_log():
-    """Write the log file again: the current header line, then all rows.
+# The log is a sequence of files (parts). A new row goes to the end of the
+# open part, readings.csv. When that file has LOG_PART_BYTES, it gets the name
+# readings_<n>.csv, with a number that goes up, and a new readings.csv starts.
+# When the flash is full, the firmware removes the closed part with the
+# lowest number: these are the oldest rows. So there is always space for a
+# new row.
+#
+# No part is written again. The file system of the Pico cannot take rows
+# off the start of a file: it would write all of the file again, and the
+# capture of the gauge waits during a write.
 
-    The new file has no lines of deleted rows (a deleted row is a line of
-    spaces), and a log from older firmware gets the current header line.
-    """
-    with open(LOG_FILE, "r") as f:
-        with open(LOG_TMP, "w") as out:
-            out.write(CSV_HEADER + "\n")
-            while True:
-                line = f.readline()
-                if not line:
-                    break
-                line = line.strip()
-                if line and not line.startswith("type,"):
-                    out.write(line + "\n")
+def _is_log_file(name):
+    return name == LOG_FILE or name == LOG_TMP or (name.startswith("readings_") and name.endswith(".csv"))
+
+
+def _part_name(n):
+    """The file of part n of the log. A number above the closed parts is the open part."""
+    return LOG_FILE if n > _log_last else "readings_{}.csv".format(n)
+
+
+def _find_log_parts():
+    """Read from the flash which parts of the log are there."""
+    global _log_first, _log_last, _log_size
+    first = last = 0
     try:
-        uos.rename(LOG_TMP, LOG_FILE)
+        for name in uos.listdir("/"):
+            if name.startswith("readings_") and name.endswith(".csv") and name[9:-4].isdigit():
+                n = int(name[9:-4])
+                if n > last:
+                    last = n
+                if first == 0 or n < first:
+                    first = n
     except OSError:
-        uos.remove(LOG_FILE)
-        uos.rename(LOG_TMP, LOG_FILE)
+        pass
+    _log_first = first or 1
+    _log_last = last
+    try:
+        _log_size = uos.stat(LOG_FILE)[6]
+    except OSError:
+        _log_size = 0
+
+
+def _close_log_part():
+    """readings.csv becomes the next closed part. The next row starts a new readings.csv."""
+    global _log_last, _log_size
+    try:
+        uos.rename(LOG_FILE, "readings_{}.csv".format(_log_last + 1))
+    except OSError:
+        return      # readings.csv stays open and gets the next row too
+    _log_last += 1
+    _log_size = 0
+
+
+def _drop_oldest_part():
+    """Remove the oldest closed part of the log. False if there is none to remove.
+
+    The newest closed part always stays: it can hold rows that the dashboard
+    shows.
+    """
+    global _log_first
+    if _log_first >= _log_last:
+        return False
+    try:
+        uos.remove("readings_{}.csv".format(_log_first))
+    except OSError:
+        pass
+    _log_first += 1
     _changed()
+    print("the flash is full: the oldest part of the log is removed")
+    return True
 
 
-def load_log():
-    """Read the newest rows of readings.csv from flash into the sessions list.
+def _freed_space(e):
+    """A write failed with the error e. True if the flash was full and an old part of the log is now removed."""
+    return bool(e.args) and e.args[0] == 28 and _drop_oldest_part()
 
-    The file can hold many more rows than the RAM can. It is read line by
-    line, and only the newest MAX_SESSIONS rows stay in the list.
+
+def _read_part(name, want):
+    """The newest rows of one part of the log, at most `want` of them.
+
+    Also gives True if the part has the header line of older firmware. The
+    file is read line by line: it can be much larger than the RAM.
     """
-    try:
-        uos.stat(LOG_FILE)
-    except OSError:
-        try:
-            uos.rename(LOG_TMP, LOG_FILE)   # a rewrite that did not finish
-        except OSError:
-            pass
     keep = []
-    stale = False    # the file has lines of deleted rows, or an old header line
+    other_header = False
     first = True
     try:
-        with open(LOG_FILE, "r") as f:
+        with open(name, "r") as f:
             while True:
                 raw = f.readline()
                 if not raw:
@@ -224,66 +269,92 @@ def load_log():
                 line = raw.strip()
                 if first:
                     first = False
-                    if line.startswith("type,") and line != CSV_HEADER:
-                        stale = True
-                if not line:
-                    if raw.strip("\r\n"):
-                        stale = True    # only spaces: a deleted row
-                    continue
-                if line.startswith("type,") or line.count(",") < 2:
-                    continue  # skip the header and damaged lines
+                    other_header = line.startswith("type,") and line != CSV_HEADER
+                if not line or line.startswith("type,") or line.count(",") < 2:
+                    continue  # a deleted row (spaces), the header, a damaged line
                 keep.append(line)
-                if len(keep) > MAX_SESSIONS:
+                if len(keep) > want:
                     keep.pop(0)
     except Exception:
         pass  # file missing or damaged: use the rows that were read
-    sessions.extend(keep)
-    if stale:
+    return keep, other_header
+
+
+def load_log():
+    """Read the newest rows of the log from flash into the sessions list.
+
+    Only the newest MAX_SESSIONS rows stay in RAM. They are in the open part
+    and, if that has fewer rows, in the closed parts before it.
+    """
+    # A file that firmware before the log had parts can leave behind.
+    try:
+        uos.stat(LOG_FILE)
+    except OSError:
         try:
-            _rewrite_log()
-            print("log file written again")
-        except Exception as e:
-            print("log file not written again:", e)
-            try:
-                uos.remove(LOG_TMP)
-            except OSError:
-                pass
+            uos.rename(LOG_TMP, LOG_FILE)
+        except OSError:
+            pass
+    try:
+        uos.remove(LOG_TMP)
+    except OSError:
+        pass
+    _find_log_parts()
+    keep = []
+    other_header = False
+    n = _log_last + 1
+    while len(keep) < MAX_SESSIONS and n >= _log_first:
+        rows, other = _read_part(_part_name(n), MAX_SESSIONS - len(keep))
+        if n > _log_last:
+            other_header = other
+        keep = rows + keep
+        n -= 1
+    sessions.extend(keep)
+    if other_header:
+        # The open part is from older firmware, with other columns. Close it:
+        # the rows of this firmware start a new file with their own header.
+        _close_log_part()
     print("loaded", len(sessions), "readings from flash")
 
 
 def append_log(line):
-    """Append one row (a CSV line) to readings.csv on flash."""
-    global log_full
-    try:
+    """Append one row (a CSV line) to the log on flash."""
+    global log_full, _log_size
+    again = True
+    while True:
         try:
-            f = open(LOG_FILE, "r")
-            f.close()
-            write_header = False
-        except OSError:
-            write_header = True
+            if _log_size < 0:
+                _find_log_parts()
+            if _log_size and _log_size + len(line) >= LOG_PART_BYTES:
+                _close_log_part()
+            size = len(line) + 1
+            with open(LOG_FILE, "a") as f:
+                if not _log_size:
+                    f.write(CSV_HEADER + "\n")
+                    size += len(CSV_HEADER) + 1
+                f.write(line + "\n")
+            _log_size += size
+            log_full = False
+            _changed()
+            return
+        except OSError as e:
+            if again and _freed_space(e):
+                again = False
+                continue
+            print("log write error:", e)
+            log_full = True
+            _blink_warning(times=5, on_ms=60, off_ms=60, pause_ms=0)
+            return
 
-        with open(LOG_FILE, "a") as f:
-            if write_header:
-                f.write(CSV_HEADER + "\n")
-            f.write(line + "\n")
-        log_full = False    # the flash has space again (after a delete)
-        _changed()
-    except OSError as e:
-        print("log write error:", e)
-        log_full = True
-        _blink_warning(times=5, on_ms=60, off_ms=60, pause_ms=0)
 
+def _blank_in(name, line):
+    """Write spaces over one row in one part of the log. True if the row was there.
 
-def _blank_line(line):
-    """Write spaces over one row in the log file. True if the row was there.
-
-    The search goes from the end of the file to its start in parts of 1 KB:
-    a row that the dashboard shows is near the end.
+    The search goes from the end of the file to its start in pieces of 1 KB.
     """
     pat = b"\n" + line.encode()
     n = len(pat)
     try:
-        f = open(LOG_FILE, "r+b")
+        f = open(name, "r+b")
     except OSError:
         return False
     try:
@@ -309,6 +380,20 @@ def _blank_line(line):
         f.close()
 
 
+def _blank_line(line):
+    """Write spaces over one row in the log. True if the row was there.
+
+    A row that the dashboard shows is near the end of the log: in the open
+    part or in the newest closed parts. Older parts are not searched.
+    """
+    n = _log_last + 1
+    while n >= _log_first and n > _log_last - 4:
+        if _blank_in(_part_name(n), line):
+            return True
+        n -= 1
+    return False
+
+
 def delete_rows(keys):
     """Delete rows of the log. Gives (rows deleted, True if a row stays).
 
@@ -318,8 +403,9 @@ def delete_rows(keys):
     of the printout is deleted too, if no other row is from that printout.
 
     The file system needs a free block to change a file. If the flash is
-    full, the line cannot change. The row then stays: a row that is only out
-    of the list in RAM comes back at the next start.
+    full, the oldest part of the log goes first. If there is no part to
+    remove, the line cannot change. The row then stays: a row that is only
+    out of the list in RAM comes back at the next start.
     """
     col = CSV_FIELDS.index("block_id")
     count = 0
@@ -330,7 +416,12 @@ def delete_rows(keys):
         bid = parts[col] if len(parts) > col else ""
         if bid + "-" + parts[0] in keys:
             try:
-                _blank_line(sessions[i])
+                try:
+                    _blank_line(sessions[i])
+                except OSError as e:
+                    if not _freed_space(e):
+                        raise
+                    _blank_line(sessions[i])
             except OSError as e:
                 print("delete: the log file did not change:", e)
                 stays = True
@@ -359,10 +450,11 @@ def clear_log():
     sessions.clear()
     log_full = False
     _ram_text.clear()
-    names = [LOG_FILE, LOG_TMP, TEXT_FILE, TEXT_OLD]
+    names = [TEXT_FILE, TEXT_OLD]
     try:
-        # Text files of firmware v1.0.0 that the start did not move to the store.
-        names.extend([name for name in uos.listdir("/") if _is_v100_text(name)])
+        # All parts of the log. And text files of firmware v1.0.0 that the
+        # start did not move to the store.
+        names.extend([name for name in uos.listdir("/") if _is_log_file(name) or _is_v100_text(name)])
     except OSError:
         pass
     for name in names:
@@ -370,9 +462,10 @@ def clear_log():
             uos.remove(name)
         except OSError:
             pass
-    # Read the state of the store from the flash: no texts, and the ids
-    # start at 0 again. If a file of the store could not be removed, its
+    # Read the state from the flash: no parts of the log, no texts, and the
+    # ids start at 0 again. If a file of the store could not be removed, its
     # texts stay known, and no new printout gets one of their ids.
+    _find_log_parts()
     load_raw_blocks()
     _changed()
 
@@ -562,24 +655,29 @@ def _next_text_file():
 def save_raw_block(block_id, raw_bytes):
     """Put the text of one printout in the store. True if it is on flash."""
     global _text_count
-    try:
-        head = "T{:08d} {:05d}\n".format(block_id, len(raw_bytes)).encode()
-        if len(head) != 16:
-            return False        # the id or the text is too large for a head line
-        if _text_count >= TEXTS_PER_FILE:
-            _next_text_file()
-        # If the flash is full, a write fails. The file system then keeps the
-        # file as it was: no part of the record stays in it.
-        with open(TEXT_FILE, "ab") as f:
-            f.write(head)
-            f.write(raw_bytes)
-        _text_count += 1
-        _texts[1].append(block_id)
-        _changed()
-        return True
-    except Exception as e:
-        print("raw block save error:", e)
-        return False
+    again = True
+    while True:
+        try:
+            head = "T{:08d} {:05d}\n".format(block_id, len(raw_bytes)).encode()
+            if len(head) != 16:
+                return False        # the id or the text is too large for a head line
+            if _text_count >= TEXTS_PER_FILE:
+                _next_text_file()
+            # If the flash is full, a write fails. The file system then keeps
+            # the file as it was: no part of the record stays in it.
+            with open(TEXT_FILE, "ab") as f:
+                f.write(head)
+                f.write(raw_bytes)
+            _text_count += 1
+            _texts[1].append(block_id)
+            _changed()
+            return True
+        except Exception as e:
+            if again and isinstance(e, OSError) and _freed_space(e):
+                again = False       # the oldest part of the log gave space: try one more time
+                continue
+            print("raw block save error:", e)
+            return False
 
 
 def get_raw_block(block_id):
@@ -617,14 +715,22 @@ def _delete_text(block_id):
     for k in (0, 1):
         if block_id in _texts[k]:
             _texts[k].remove(block_id)
-            try:
-                mark = "D{:08d} 00000\n".format(block_id).encode()
-                with open(_TEXT_NAMES[k], "ab") as f:
-                    f.write(mark)
-            except OSError as e:
-                # The flash is full. The text is out of the list in RAM, and
-                # no row shows it. The next start lists it again.
-                print("delete: the text store did not change:", e)
+            mark = "D{:08d} 00000\n".format(block_id).encode()
+            again = True
+            while True:
+                try:
+                    with open(_TEXT_NAMES[k], "ab") as f:
+                        f.write(mark)
+                    break
+                except OSError as e:
+                    if again and _freed_space(e):
+                        again = False
+                        continue
+                    # The flash is full, and the log has no part to remove.
+                    # The text is out of the list in RAM, and no row shows
+                    # it. The next start lists it again.
+                    print("delete: the text store did not change:", e)
+                    break
 
 
 def _alloc_block_id():
@@ -931,12 +1037,6 @@ async def main():
             uos.stat(name)
         except OSError:
             print("WARNING:", name, "is not on the Pico. Copy it with the other firmware files.")
-
-    # Warn physically if storage is critically full
-    pct = _self._storage_pct()
-    if pct >= 90:
-        for _ in range(3):
-            _self._blink_warning(times=3, on_ms=80, off_ms=80, pause_ms=600)
 
     ip = _self.try_connect_wifi()
 

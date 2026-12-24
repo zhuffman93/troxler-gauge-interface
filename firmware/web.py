@@ -218,13 +218,17 @@ def _render_storage_bar():
     used = (used + 1023) // 1024
     total //= 1024
     fill_class = "storage-fill"
-    if pct >= 90:
+    if _main.log_full:
         fill_class += " danger"
     elif pct >= 70:
         fill_class += " warn"
+    # A full storage is not a fault: the unit then removes the oldest part of
+    # the log (see _drop_oldest_part() in main.py). Tell the user about it.
     warning = ""
-    if pct >= 90:
-        warning = ' &nbsp;<strong style="color:#c0392b;font-size:0.78rem;">Storage almost full — clear log soon</strong>'
+    if _main._log_first > 1:
+        warning = ' &nbsp;<span style="color:#e07b00;font-size:0.78rem;">The storage was full: the unit deleted the oldest rows</span>'
+    elif pct >= 90:
+        warning = ' &nbsp;<span style="color:#e07b00;font-size:0.78rem;">Almost full. The unit deletes the oldest rows when the storage is full. To keep them, download the CSV file</span>'
     elif pct >= 70:
         warning = ' &nbsp;<span style="color:#e07b00;font-size:0.78rem;">Storage filling up</span>'
     return (
@@ -463,6 +467,7 @@ async def api_debug_raw(request):
             "capture errors: {} {}".format(getattr(m, "capture_errors", "?"),
                                            getattr(m, "last_error", "")),
             "",
+            "log: closed parts {} to {}, open part {} bytes".format(m._log_first, m._log_last, m._log_size),
             "printout texts on flash (ids): " + repr(sorted(available)),
             "all flash files: " + repr(sorted(uos.listdir("/"))),
             "",
@@ -540,49 +545,61 @@ async def api_log_delete(request):
                     headers={"Content-Type": "application/json"})
 
 
-def _log_parts(path):
-    """Give the log file in parts of 1 KB.
+def _log_parts():
+    """Give the log as one CSV file, in pieces of about 1 KB.
 
-    The file can be larger than the RAM. It is opened again for each part,
-    so a row that the capture adds during a download does no harm.
+    The log is a sequence of files (see main.py). The reply has the header
+    line of this firmware one time, then the rows of all parts, oldest first.
+    The header lines in the files and the lines of deleted rows (spaces) are
+    left out.
+
+    The log can be much larger than the RAM. A file is opened again for each
+    piece. So the capture can add a row, close the open part or remove the
+    oldest part during a download: the position is a part number and a byte
+    count, and _part_name() gives the file of that part at each step.
     """
+    m = _main
+    yield (m.CSV_HEADER + "\n").encode()
+    n = m._log_first
     pos = 0
-    rest = b""      # the start of a line whose end is in the next part
+    rest = b""      # the start of a line whose end is in the next piece
     while True:
-        part = b""
+        if n < m._log_first:
+            n = m._log_first    # the unit removed this part during the download
+            pos = 0
+            rest = b""
+        piece = b""
         try:
-            with open(path, "rb") as f:
+            with open(m._part_name(n), "rb") as f:
                 f.seek(pos)
-                part = f.read(1024)
+                piece = f.read(1024)
         except OSError:
-            pass    # the log was cleared during the download
-        if not part:
-            # The last part can be empty. microdot needs one part or more.
-            yield rest if rest.strip() else b""
-            return
-        pos += len(part)
-        part = rest + part
-        i = part.rfind(b"\n") + 1
-        rest = part[i:]
-        part = part[:i]
-        if b"  " in part:
-            # A deleted row is a line of spaces. It is not in the download.
-            part = b"".join([line + b"\n" for line in part.split(b"\n")[:-1] if line.strip()])
-        if part:
-            yield part
+            pass    # no such part: the log was cleared, or it has no row yet
+        if not piece:
+            if rest.strip():
+                yield rest + b"\n"      # a last line with no line end
+            if n > m._log_last:
+                return                  # that was the open part: the end of the log
+            n += 1
+            pos = 0
+            rest = b""
+            continue
+        pos += len(piece)
+        piece = rest + piece
+        i = piece.rfind(b"\n") + 1
+        rest = piece[i:]
+        piece = piece[:i]
+        if b"type," in piece or b"  " in piece:
+            piece = b"".join([line + b"\n" for line in piece.split(b"\n")[:-1]
+                              if line.strip() and not line.startswith(b"type,")])
+        if piece:
+            yield piece
 
 
 @app.route("/api/export")
 async def api_export(request):
-    m = _main
     headers = {
         "Content-Type": "text/csv",
         "Content-Disposition": "attachment; filename=readings.csv",
     }
-    try:
-        empty = uos.stat(m.LOG_FILE)[6] == 0
-    except OSError:
-        empty = True
-    if empty:
-        return Response(m.CSV_HEADER + "\n", headers=headers)
-    return Response(_log_parts(m.LOG_FILE), headers=headers)
+    return Response(_log_parts(), headers=headers)
