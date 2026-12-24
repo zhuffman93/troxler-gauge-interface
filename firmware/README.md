@@ -94,7 +94,13 @@ The dashboard gets new data every 30 seconds. Each printout from the gauge is on
 - **Cross calib.:** a cross calibration from the calibration transfer function
 - **Printout:** all other text from the gauge
 
-Each row has a View button and a Reprint button. View shows the full text of the printout in a new tab. Reprint sends that text to a printer of the computer.
+Each row has three buttons:
+
+- **View** shows the full text of the printout in a new tab.
+- **Reprint** sends that text to a printer of the computer.
+- The red **X** at the end of the row deletes that row from the log. "Clear log" deletes all rows.
+
+The storage bar shows the flash space of the readings: the log and the stored printouts. The firmware files are not in these figures. The flash keeps each file in blocks of 4 KB, so each stored printout uses 4 KB. The unit keeps the text of the newest 50 printouts.
 
 "Download CSV" gives the full log as a file. `docs/PROTOCOL.md` lists the columns.
 

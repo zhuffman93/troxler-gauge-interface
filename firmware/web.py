@@ -14,22 +14,6 @@ def init(sessions_ref, main_module):
     _main = main_module
 
 
-def _storage_stats():
-    """Return (used_kb, total_kb, pct_used) for the flash filesystem."""
-    try:
-        st = uos.statvfs("/")
-        block_size = st[0]
-        total_blocks = st[2]
-        free_blocks = st[3]
-        total_kb = (block_size * total_blocks) // 1024
-        free_kb = (block_size * free_blocks) // 1024
-        used_kb = total_kb - free_kb
-        pct = int(used_kb * 100 / total_kb) if total_kb else 0
-        return used_kb, total_kb, pct
-    except OSError:
-        return 0, 0, 0
-
-
 # A row in _sessions is one line of text. _main._csv_to_session() makes the
 # dict for it. Do that for one row at a time, never for the full list.
 
@@ -121,7 +105,7 @@ def _table_parts(all_sessions, available_ids=None):
         '<th style="width:1.5rem"><input type="checkbox" id="select-all" title="Select all rows" '
         'onchange="document.querySelectorAll(\'.row-select:not(:disabled)\').forEach(function(el){el.checked=this.checked;},this);updatePrintBtn()"></th>'
         "<th>Type</th><th>Gauge Date / Time</th>"
-        "<th>Calib #</th><th>Details</th><th>Count Time</th><th>Counts</th><th>%Asphalt</th>"
+        "<th>Calib #</th><th>Details</th><th>Count Time</th><th>Counts</th><th>%Asphalt</th><th style=\"width:1.6rem;padding-left:0\"></th>"
         "</tr></thead><tbody>"
     )
     for line in all_sessions:
@@ -144,6 +128,12 @@ def _table_parts(all_sessions, available_ids=None):
         except (ValueError, TypeError):
             bid = None
             has_raw = False
+
+        # A row has the name "<block id>-<type>" for the delete function.
+        del_btn = ""
+        if bid is not None and stype.replace("_", "").isalpha():
+            del_btn = ('<button class="del-row-btn" title="Delete this row" onclick="deleteRow(\''
+                       + str(bid) + "-" + stype + '\')">&#10005;</button>')
 
         if has_raw:
             btns = (f'<br><button class="print-row-btn" onclick="viewBlock({bid})">View</button> '
@@ -191,13 +181,14 @@ def _table_parts(all_sessions, available_ids=None):
         yield (
             f'<tr class="{row_class}">'
             f'<td style="width:1.5rem;text-align:center">{chk}</td>'
-            f'<td><span class="badge {badge_class}">{label}</span>{btns}</td>'
+            f'<td style="white-space:nowrap"><span class="badge {badge_class}">{label}</span>{btns}</td>'
             f"<td>{gauge_ts}{logged_line}</td>"
             f'<td class="calib">{calib}</td>'
             f"<td>{detail}</td>"
             f"<td>{count_time}</td>"
             f"<td>{counts}</td>"
             f"{ac}"
+            f'<td style="width:1.6rem;padding-left:0;text-align:center">{del_btn}</td>'
             "</tr>"
         )
 
@@ -218,9 +209,14 @@ def _render_alert_banner():
 
 
 def _render_storage_bar():
-    used, total, pct = _storage_stats()
+    # Only the readings count: the log and the stored printouts. The firmware
+    # files are not in the two figures. See storage() in main.py.
+    used, total = _main.storage()
     if total == 0:
         return ""
+    pct = used * 100 // total
+    used = (used + 1023) // 1024
+    total //= 1024
     fill_class = "storage-fill"
     if pct >= 90:
         fill_class += " danger"
@@ -233,7 +229,7 @@ def _render_storage_bar():
         warning = ' &nbsp;<span style="color:#e07b00;font-size:0.78rem;">Storage filling up</span>'
     return (
         '<div class="storage-bar-wrap">'
-        f'<span class="storage-label">Storage: {used} KB / {total} KB ({pct}%)</span>'
+        f'<span class="storage-label">Storage for readings: {used} KB / {total} KB ({pct}%)</span>'
         f'<div class="storage-track"><div class="{fill_class}" style="width:{pct}%"></div></div>'
         f'{warning}'
         '<button class="clear-btn" onclick="clearLog()">Clear log</button>'
@@ -524,23 +520,19 @@ async def api_export_selected(request):
 
 @app.route("/api/log/clear", methods=["POST"])
 async def api_log_clear(request):
-    m = _main
-    import uos
-    _sessions.clear()
-    m.log_full = False
-    for bid in m._raw_blocks:
-        try:
-            uos.remove(m._raw_block_path(bid))
-        except OSError:
-            pass
-    m._raw_blocks.clear()
-    m._ram_text.clear()
-    m._next_block_id = 0
-    try:
-        uos.remove(m.LOG_FILE)
-    except OSError:
-        pass
+    _main.clear_log()
     return Response('{"status":"ok"}', headers={"Content-Type": "application/json"})
+
+
+@app.route("/api/log/delete", methods=["POST"])
+async def api_log_delete(request):
+    """Delete rows. The body is JSON: {"rows": ["12-result", "13-stat_test"]}."""
+    rows = (request.json or {}).get("rows")
+    count = 0
+    if isinstance(rows, list):
+        count = _main.delete_rows([r for r in rows if isinstance(r, str)])
+    return Response('{"status":"ok","deleted":' + str(count) + "}",
+                    headers={"Content-Type": "application/json"})
 
 
 def _log_parts(path):
@@ -550,6 +542,7 @@ def _log_parts(path):
     so a row that the capture adds during a download does no harm.
     """
     pos = 0
+    rest = b""      # the start of a line whose end is in the next part
     while True:
         part = b""
         try:
@@ -558,11 +551,20 @@ def _log_parts(path):
                 part = f.read(1024)
         except OSError:
             pass    # the log was cleared during the download
-        # The last part is empty. microdot needs one part or more.
-        yield part
         if not part:
+            # The last part can be empty. microdot needs one part or more.
+            yield rest if rest.strip() else b""
             return
         pos += len(part)
+        part = rest + part
+        i = part.rfind(b"\n") + 1
+        rest = part[i:]
+        part = part[:i]
+        if b"  " in part:
+            # A deleted row is a line of spaces. It is not in the download.
+            part = b"".join([line + b"\n" for line in part.split(b"\n")[:-1] if line.strip()])
+        if part:
+            yield part
 
 
 @app.route("/api/export")

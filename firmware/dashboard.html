@@ -87,6 +87,8 @@
   .print-row-btn { margin-top: 0.25rem; display: inline-block; padding: 0.15rem 0.5rem; border: 1.5px solid #1a3a5c; border-radius: 4px; background: #fff; color: #1a3a5c; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
   .print-row-btn:hover { background: #1a3a5c; color: #fff; }
   .print-row-btn:disabled { border-color: #ccc; color: #ccc; cursor: default; background: #fff; }
+  .del-row-btn { padding: 0.1rem 0.4rem; border: 1.5px solid #c0392b; border-radius: 4px; background: #fff; color: #c0392b; font-size: 0.7rem; font-weight: 700; line-height: 1.2; cursor: pointer; }
+  .del-row-btn:hover { background: #c0392b; color: #fff; }
 </style>
 </head>
 <body>
@@ -161,6 +163,11 @@ function _printIds(ids){
   f.src='/api/export/selected?ids='+ids;
   document.body.appendChild(f);
   f.onload=function(){f.contentWindow.focus();f.contentWindow.print();};
+}
+function deleteRow(key){
+  if(!confirm("Delete this row from the log?\nThis cannot be undone.")) return;
+  fetch("/api/log/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({rows:[key]})})
+    .then(function(){loadAll();});
 }
 function clearLog(){
   if(!confirm("Clear all stored readings from flash?\nThis cannot be undone.")) return;

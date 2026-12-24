@@ -63,14 +63,43 @@ last_error = ""
 _led = Pin("LED", Pin.OUT)
 
 
+_storage = None    # the answer of storage(), until a file of the readings changes
+
+
+def storage():
+    """The flash space of the readings: (bytes used, bytes in total).
+
+    Only the log and the stored printouts count as used. The total is that
+    space plus the free space, so the firmware files are in neither figure.
+    A file needs whole blocks of flash: a printout of 300 bytes uses one
+    block of 4 KB. Only a file of 128 bytes or less needs no block.
+    """
+    global _storage
+    if _storage is None:
+        try:
+            st = uos.statvfs("/")
+            bs = st[0]
+            used = 0
+            for entry in uos.ilistdir("/"):
+                name = entry[0]
+                if name == LOG_FILE or name == LOG_TMP or (name.startswith("raw_") and name.endswith(".bin")):
+                    size = entry[3] if len(entry) > 3 else uos.stat(name)[6]
+                    used += size if size <= 128 else ((size + bs - 1) // bs) * bs
+            _storage = (used, used + bs * st[3])
+        except OSError:
+            return (0, 0)
+    return _storage
+
+
+def _changed():
+    """A file of the readings changed: storage() must count again."""
+    global _storage
+    _storage = None
+
+
 def _storage_pct():
-    try:
-        st = uos.statvfs("/")
-        total = st[0] * st[2]
-        free = st[0] * st[3]
-        return int((total - free) * 100 / total) if total else 0
-    except OSError:
-        return 0
+    used, total = storage()
+    return used * 100 // total if total else 0
 
 
 def _blink_warning(times=3, on_ms=80, off_ms=80, pause_ms=600):
@@ -133,37 +162,28 @@ def _csv_to_session(line):
     return s
 
 
-def _upgrade_log():
-    """Give a log file from older firmware the current header line."""
-    try:
-        f = open(LOG_FILE, "r")
-    except OSError:
-        try:
-            uos.rename(LOG_TMP, LOG_FILE)   # an update that did not finish
-        except OSError:
-            pass
-        return
-    try:
-        first = f.readline()
-        if first.strip() == CSV_HEADER or not first.startswith("type,"):
-            return
+def _rewrite_log():
+    """Write the log file again: the current header line, then all rows.
+
+    The new file has no lines of deleted rows (a deleted row is a line of
+    spaces), and a log from older firmware gets the current header line.
+    """
+    with open(LOG_FILE, "r") as f:
         with open(LOG_TMP, "w") as out:
             out.write(CSV_HEADER + "\n")
             while True:
                 line = f.readline()
                 if not line:
                     break
-                line = line.rstrip("\r\n")
-                if line:
+                line = line.strip()
+                if line and not line.startswith("type,"):
                     out.write(line + "\n")
-    finally:
-        f.close()
     try:
         uos.rename(LOG_TMP, LOG_FILE)
     except OSError:
         uos.remove(LOG_FILE)
         uos.rename(LOG_TMP, LOG_FILE)
-    print("log header updated")
+    _changed()
 
 
 def load_log():
@@ -173,29 +193,48 @@ def load_log():
     line, and only the newest MAX_SESSIONS rows stay in the list.
     """
     try:
-        _upgrade_log()
-    except Exception as e:
-        print("log header update failed:", e)
+        uos.stat(LOG_FILE)
+    except OSError:
         try:
-            uos.remove(LOG_TMP)
+            uos.rename(LOG_TMP, LOG_FILE)   # a rewrite that did not finish
         except OSError:
             pass
     keep = []
+    stale = False    # the file has lines of deleted rows, or an old header line
+    first = True
     try:
         with open(LOG_FILE, "r") as f:
             while True:
-                line = f.readline()
-                if not line:
+                raw = f.readline()
+                if not raw:
                     break
-                line = line.strip()
-                if not line or line.startswith("type,") or line.count(",") < 2:
-                    continue  # skip the header, blank lines and damaged lines
+                line = raw.strip()
+                if first:
+                    first = False
+                    if line.startswith("type,") and line != CSV_HEADER:
+                        stale = True
+                if not line:
+                    if raw.strip("\r\n"):
+                        stale = True    # only spaces: a deleted row
+                    continue
+                if line.startswith("type,") or line.count(",") < 2:
+                    continue  # skip the header and damaged lines
                 keep.append(line)
                 if len(keep) > MAX_SESSIONS:
                     keep.pop(0)
     except Exception:
         pass  # file missing or damaged: use the rows that were read
     sessions.extend(keep)
+    if stale:
+        try:
+            _rewrite_log()
+            print("log file written again")
+        except Exception as e:
+            print("log file not written again:", e)
+            try:
+                uos.remove(LOG_TMP)
+            except OSError:
+                pass
     print("loaded", len(sessions), "readings from flash")
 
 
@@ -214,10 +253,117 @@ def append_log(line):
             if write_header:
                 f.write(CSV_HEADER + "\n")
             f.write(line + "\n")
+        log_full = False    # the flash has space again (after a delete)
+        _changed()
     except OSError as e:
         print("log write error:", e)
         log_full = True
         _blink_warning(times=5, on_ms=60, off_ms=60, pause_ms=0)
+
+
+def _blank_line(line):
+    """Write spaces over one row in the log file. True if the row was there.
+
+    The search goes from the end of the file to its start in parts of 1 KB:
+    a row that the dashboard shows is near the end.
+    """
+    pat = b"\n" + line.encode()
+    n = len(pat)
+    try:
+        f = open(LOG_FILE, "r+b")
+    except OSError:
+        return False
+    try:
+        f.seek(0, 2)
+        end = f.tell()
+        pos = end
+        while pos > 0:
+            start = max(0, pos - 1024)
+            f.seek(start)
+            buf = f.read(pos - start + n + 1)
+            i = buf.rfind(pat)
+            while i >= 0:
+                # A full line: the next byte is a line end, or the file ends.
+                nxt = buf[i + n:i + n + 1]
+                if nxt == b"\n" or nxt == b"\r" or (not nxt and start + i + n == end):
+                    f.seek(start + i + 1)
+                    f.write(b" " * (n - 1))
+                    return True
+                i = buf.rfind(pat, 0, i + n - 1)
+            pos = start
+        return False
+    finally:
+        f.close()
+
+
+def delete_rows(keys):
+    """Delete rows of the log. Returns the number of rows deleted.
+
+    A key is "<block id>-<type>", for example "12-result". Each row goes out
+    of the list in RAM, and its line in readings.csv becomes spaces. The next
+    start removes such lines from the file. The text of the printout goes
+    off the flash if no other row is from the same printout.
+    """
+    col = CSV_FIELDS.index("block_id")
+    lines = []      # the rows to delete
+    gone = []       # the block ids of their printouts
+    for i in range(len(sessions) - 1, -1, -1):
+        parts = sessions[i].split(",")
+        bid = parts[col] if len(parts) > col else ""
+        if bid + "-" + parts[0] in keys:
+            lines.append(sessions.pop(i))
+            gone.append(bid)
+    if not lines:
+        return 0
+    # A calibration and a result can come from one printout. Its text stays
+    # while one of the two rows is there.
+    for line in sessions:
+        parts = line.split(",")
+        if len(parts) > col and parts[col] in gone:
+            gone = [bid for bid in gone if bid != parts[col]]
+    # The texts go first. That gives free blocks, and the change of the log
+    # file needs a free block when the flash is full.
+    for bid in gone:
+        if bid.isdigit():
+            bid = int(bid)
+            if bid in _raw_blocks:
+                _raw_blocks.remove(bid)
+                try:
+                    uos.remove(_raw_block_path(bid))
+                except OSError:
+                    pass
+            if bid in _ram_text:
+                del _ram_text[bid]
+    for line in lines:
+        try:
+            _blank_line(line)
+        except OSError as e:
+            # The row is out of the list, but it comes back at the next start.
+            print("delete: the log file did not change:", e)
+    _changed()
+    gc.collect()
+    return len(lines)
+
+
+def clear_log():
+    """Delete all rows and all stored printouts."""
+    global log_full, _next_block_id
+    sessions.clear()
+    log_full = False
+    for bid in _raw_blocks:
+        try:
+            uos.remove(_raw_block_path(bid))
+        except OSError:
+            pass
+    _raw_blocks.clear()
+    _ram_text.clear()
+    _next_block_id = 0
+    for name in (LOG_FILE, LOG_TMP):
+        try:
+            uos.remove(name)
+        except OSError:
+            pass
+    _changed()
 
 
 # ---------------------------------------------------------------------------
@@ -267,6 +413,7 @@ def save_raw_block(block_id, raw_bytes):
                 uos.remove(_raw_block_path(old))
             except OSError:
                 pass
+        _changed()
         return True
     except Exception as e:
         print("raw block save error:", e)

@@ -227,3 +227,5 @@ average_counts, ratio, drift, pass_fail, fit_coeff, a1, a2, a3
 A column stays empty if the printout does not have that value. The `note` column holds the title of a cross calibration or of a printout of type other. The `logged_date` and `logged_time` columns show when the unit got the printout, in UTC.
 
 The file holds all rows until you clear the log. The dashboard shows the newest rows.
+
+When you delete a row on the dashboard, the firmware writes spaces over its line in the file. The CSV download does not include these lines. At the next start, the firmware removes them from the file.
