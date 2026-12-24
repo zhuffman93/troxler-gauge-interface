@@ -402,17 +402,120 @@ def append_log(line):
             return
 
 
-def _blank_in(name, line):
-    """Write spaces over one row in one part of the log. True if the row was there.
+# The dashboard shows the log in pages. The newest page is the rows in RAM.
+# An older page comes from the flash: read_rows() reads the lines at a place
+# in the log. A place is a part number and a byte count in that part. It
+# stays right while the gauge prints, because a part only grows at its end
+# and never changes its number. So a page needs one small read, also when the
+# log is large.
+
+def _add_row(rows, raw, n, start):
+    """Add one line of a part of the log to the rows of a page, if it is a row.
+
+    A deleted row (spaces), a header line and a damaged line are not rows.
+    """
+    line = raw.strip()
+    if line and len(raw) <= 1000 and not line.startswith(b"type,") and line.count(b",") >= 2:
+        try:
+            rows.append((line.decode(), n, start, start + len(raw)))
+        except ValueError:
+            pass        # bytes that are not text: damage
+
+
+def read_rows(n, pos, back, want):
+    """Rows of the log from flash, at most `want` of them.
+
+    The place is byte `pos` of part `n`. A pos below 0 is the end of the
+    part. back True: the rows before that place, the newest first. back
+    False: the rows from that place on, the oldest first. A row is (the
+    line, its part, the byte where it starts, the byte behind its line).
+    """
+    rows = []
+    if n > _log_last + 1:
+        if not back:
+            return rows
+        n = _log_last + 1
+        pos = -1
+    if n < _log_first:
+        if back:
+            return rows
+        n = _log_first
+        pos = 0
+    while len(rows) < want and _log_first <= n <= _log_last + 1:
+        try:
+            f = open(_part_name(n), "rb")
+        except OSError:
+            f = None        # the open part has no row yet
+        if f:
+            try:
+                f.seek(0, 2)
+                size = f.tell()
+                if pos < 0 or pos > size:
+                    pos = size
+                if back:
+                    while pos > 0 and len(rows) < want:
+                        # One piece of the file that ends at pos, and its lines from the last to the first.
+                        start = max(0, pos - 1024)
+                        f.seek(start)
+                        buf = f.read(pos - start)
+                        end = len(buf)
+                        if pos < size and buf[-1:] != b"\n":
+                            end = buf.rfind(b"\n") + 1      # pos is in a line: that line is not before pos
+                        i = buf.find(b"\n") + 1 if start else 0     # the first line that starts in buf
+                        if start and (not i or i >= end):
+                            # No full line in this piece: a line that is too long for a row. Go on before it.
+                            pos = start + end if 0 < end < len(buf) else start
+                            continue
+                        while end > i and len(rows) < want:
+                            j = max(i, buf.rfind(b"\n", i, end - 1) + 1)
+                            _add_row(rows, buf[j:end], n, start + j)
+                            end = j
+                        pos = start + i
+                else:
+                    if pos:
+                        # A row starts behind a line end. If pos is in a line, the next line is the first one.
+                        f.seek(pos - 1)
+                        if f.read(1) != b"\n":
+                            pos += len(f.readline())
+                    else:
+                        f.seek(0)
+                    while len(rows) < want:
+                        raw = f.readline()
+                        if not raw:
+                            break
+                        _add_row(rows, raw, n, pos)
+                        pos += len(raw)
+            except (OSError, MemoryError):
+                pass        # damage: go on with the next part
+            finally:
+                f.close()
+        if back:
+            n -= 1
+            pos = -1
+        else:
+            n += 1
+            pos = 0
+    return rows
+
+
+def _row_key(line):
+    """The name of a row for the delete function: "<block id>-<type>"."""
+    parts = line.split(",")
+    col = CSV_FIELDS.index("block_id")
+    return (parts[col] if len(parts) > col else "") + "-" + parts[0]
+
+
+def _find_in(name, line):
+    """The byte where a row starts in one part of the log. -1 if the row is not there.
 
     The search goes from the end of the file to its start in pieces of 1 KB.
     """
     pat = b"\n" + line.encode()
     n = len(pat)
     try:
-        f = open(name, "r+b")
+        f = open(name, "rb")
     except OSError:
-        return False
+        return -1
     try:
         f.seek(0, 2)
         end = f.tell()
@@ -426,44 +529,84 @@ def _blank_in(name, line):
                 # A full line: the next byte is a line end, or the file ends.
                 nxt = buf[i + n:i + n + 1]
                 if nxt == b"\n" or nxt == b"\r" or (not nxt and start + i + n == end):
-                    f.seek(start + i + 1)
-                    f.write(b" " * (n - 1))
-                    return True
+                    return start + i + 1
                 i = buf.rfind(pat, 0, i + n - 1)
             pos = start
-        return False
+        return -1
     finally:
         f.close()
 
 
-def _blank_line(line):
-    """Write spaces over one row in the log. True if the row was there.
+def _find_line(line):
+    """The place of a row in the log: (part, byte). None if the row is not there.
 
-    A row that the dashboard shows is near the end of the log. So the search
-    goes from the open part to older parts, and it stops after 64 KB of log:
-    the rows in RAM are much less than that.
+    This is for a row in RAM, and such a row is near the end of the log. So
+    the search goes from the open part to older parts, and it stops after
+    64 KB of log: the rows in RAM are much less than that.
     """
     n = _log_last + 1
     seen = 0
     while n >= _log_first and seen < 65536:
         name = _part_name(n)
-        if _blank_in(name, line):
-            return True
+        pos = _find_in(name, line)
+        if pos >= 0:
+            return n, pos
         try:
             seen += uos.stat(name)[6]
         except OSError:
             pass
         n -= 1
+    return None
+
+
+def _row_at(key):
+    """The row that a key with a place names: (the line, (part, byte)). None if that row is not at the place."""
+    try:
+        name, place = key.split("@")
+        n, pos = place.split(".")
+        n = int(n)
+        pos = int(pos)
+    except ValueError:
+        return None
+    rows = read_rows(n, pos, False, 1)
+    if rows and rows[0][1] == n and rows[0][2] == pos and _row_key(rows[0][0]) == name:
+        return rows[0][0], (n, pos)
+    return None
+
+
+def _blank_at(n, pos, size):
+    """Write spaces over a row of the log: `size` bytes from byte `pos` of part `n`."""
+    if n >= _log_first:     # if not, the part is gone, and the row with it
+        with open(_part_name(n), "r+b") as f:
+            f.seek(pos)
+            f.write(b" " * size)
+
+
+def _row_beside(n, pos, bid):
+    """True if the row before or the row behind a place in the log is from the printout `bid`.
+
+    The rows of one printout are neighbours in the log.
+    """
+    col = CSV_FIELDS.index("block_id")
+    for back in (True, False):
+        rows = read_rows(n, pos, back, 1)
+        if rows:
+            parts = rows[0][0].split(",")
+            if len(parts) > col and parts[col] == bid:
+                return True
     return False
 
 
 def delete_rows(keys):
     """Delete rows of the log. Gives (rows deleted, True if a row stays).
 
-    A key is "<block id>-<type>", for example "12-result". The line of the
-    row in readings.csv becomes spaces, and the next start removes such
-    lines from the file. Then the row goes out of the list in RAM. The text
-    of the printout is deleted too, if no other row is from that printout.
+    A key is "<block id>-<type>", for example "12-result": a row in RAM. A
+    row of an older page is not in RAM. Its key also has its place in the
+    log: "12-result@3.4567" is the row that starts at byte 4567 of part 3.
+
+    The line of the row in its file becomes spaces. Then the row goes out of
+    the list in RAM. The text of the printout is deleted too, if no other row
+    is from that printout.
 
     The file system needs a free block to change a file. If the flash is
     full, the oldest part of the log goes first. If there is no part to
@@ -473,34 +616,52 @@ def delete_rows(keys):
     col = CSV_FIELDS.index("block_id")
     count = 0
     stays = False
-    gone = []       # the block ids of the deleted rows
+    todo = []       # (the line of a row, its place in the log). False: the place is not known yet
+    for key in keys:
+        if "@" in key:
+            row = _row_at(key)
+            if row:
+                todo.append(row)
     for i in range(len(sessions) - 1, -1, -1):
-        parts = sessions[i].split(",")
-        bid = parts[col] if len(parts) > col else ""
-        if bid + "-" + parts[0] in keys:
-            try:
+        if _row_key(sessions[i]) in keys:
+            todo.append((sessions[i], False))
+    gone = {}       # block id -> the place of a deleted row of that printout. None: the row was only in RAM
+    for line, at in todo:
+        try:
+            if at is False:
+                if line not in sessions:
+                    continue        # a key with a place named the same row, and it is deleted
+                at = _find_line(line)
+            if at:
+                size = len(line.encode())
                 try:
-                    _blank_line(sessions[i])
+                    _blank_at(at[0], at[1], size)
                 except OSError as e:
                     if not _freed_space(e):
                         raise
-                    _blank_line(sessions[i])
-            except OSError as e:
-                print("delete: the log file did not change:", e)
-                stays = True
-                continue
-            sessions.pop(i)
-            gone.append(bid)
-            count += 1
+                    _blank_at(at[0], at[1], size)
+        except OSError as e:
+            print("delete: the log file did not change:", e)
+            stays = True
+            continue
+        if line in sessions:
+            sessions.remove(line)
+        parts = line.split(",")
+        bid = parts[col] if len(parts) > col else ""
+        if at or bid not in gone:
+            gone[bid] = at
+        count += 1
     if count:
         # A calibration and a result can come from one printout. Its text
-        # stays while one of the two rows is there.
+        # stays while one of the two rows is there: in RAM, or beside the
+        # deleted row in the log.
         for line in sessions:
             parts = line.split(",")
-            if len(parts) > col and parts[col] in gone:
-                gone = [bid for bid in gone if bid != parts[col]]
+            if len(parts) > col:
+                gone.pop(parts[col], None)
         for bid in gone:
-            if bid.isdigit():
+            at = gone[bid]
+            if bid.isdigit() and not (at and _row_beside(at[0], at[1], bid)):
                 _delete_text(int(bid))
         _changed()
         gc.collect()
@@ -949,6 +1110,47 @@ def get_raw_block(block_id):
         return None
     finally:
         f.close()
+
+
+def texts_on_flash(ids):
+    """Which of these printouts have their text in the store: a set of ids.
+
+    For a page of older rows: text_ids() has only the newest texts. Each part
+    of the store that can hold one of the texts is read one time, its head
+    lines only.
+    """
+    have = set()
+    parts = {}      # part of the store -> the ids whose text can be in it
+    for bid in ids:
+        n = _text_part(bid)
+        if n >= 0:
+            parts.setdefault(n, []).append(bid)
+    for n in parts:
+        want = parts[n]
+        try:
+            f = open(_text_name(n), "rb")
+        except OSError:
+            continue
+        try:
+            f.seek(0, 2)
+            size = f.tell()
+            pos = 0
+            while pos < size:
+                f.seek(pos)
+                h = _read_head(f)
+                if h is None or pos + 16 + h[2] > size:
+                    break               # the end of the records, or damage: as in get_raw_block()
+                if h[0] != 83 and h[1] in want:
+                    if h[0] == 68:
+                        have.discard(h[1])
+                    else:
+                        have.add(h[1])
+                pos += 16 + h[2]
+        except OSError:
+            pass
+        finally:
+            f.close()
+    return have
 
 
 def _delete_text(block_id):

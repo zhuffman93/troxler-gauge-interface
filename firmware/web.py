@@ -109,6 +109,12 @@ def _table_parts(all_sessions, available_ids=None):
         "</tr></thead><tbody>"
     )
     for line in all_sessions:
+        at = ""
+        if not isinstance(line, str):
+            # A row from flash: (line, part, byte where it starts, ...). The
+            # Delete button gets that place, because the row is not in RAM.
+            at = "@{}.{}".format(line[1], line[2])
+            line = line[0]
         s = _main._csv_to_session(line)
         if not s:
             continue
@@ -133,7 +139,7 @@ def _table_parts(all_sessions, available_ids=None):
         del_btn = ""
         if bid is not None and stype.replace("_", "").isalpha():
             del_btn = ('<button class="del-row-btn" title="Delete this row" onclick="deleteRow(\''
-                       + str(bid) + "-" + stype + '\')">&#10005;</button>')
+                       + str(bid) + "-" + stype + at + '\')">&#10005;</button>')
 
         if has_raw:
             btns = (f'<br><button class="print-row-btn" onclick="viewBlock({bid})">View</button> '
@@ -300,14 +306,99 @@ async def dash_main(request):
     return Response("{" + ",".join(parts) + "}", headers={"Content-Type": "application/json"})
 
 
+PAGE_ROWS = 20      # the rows on one page of the activity table
+
+
+def _place(value):
+    """A place in the log from a request, "<part>.<byte>", as two numbers. None if there is none."""
+    try:
+        n, pos = value.split(".")
+        return int(n), int(pos)
+    except (AttributeError, ValueError):
+        return None
+
+
+def _table_page(before=None, after=None):
+    """Give one page of the activity table in parts, then the places for the page buttons.
+
+    No place: the newest rows, from RAM. before: the rows before that place
+    in the log on flash. after: the rows from that place on. A place is
+    (part of the log, byte in that part). See read_rows() in main.py.
+
+    The last part of the reply is an element with the place for the "Older"
+    button and the place for the "Newer" button. Its data-top is "1" for the
+    newest page.
+    """
+    m = _main
+    rows = None         # the rows of a page from flash, newest first
+    more = False        # True: the log has rows that are older than this page
+    older = newer = ""
+    if before:
+        rows = m.read_rows(before[0], before[1], True, PAGE_ROWS + 1)
+        if not rows:
+            after = (0, 0)      # no row is before that place: show the oldest rows
+    if not rows and after:
+        rows = m.read_rows(after[0], after[1], False, PAGE_ROWS + 1)
+        if len(rows) > PAGE_ROWS:
+            rows.pop()
+            rows.reverse()
+            more = bool(m.read_rows(rows[-1][1], rows[-1][2], True, 1))
+        else:
+            rows = None         # the log ends on this page: show the newest page
+    top = not rows
+    shown = _all_sessions()[:PAGE_ROWS] if top else None
+    if top and not shown:
+        # No row in RAM. The log can have rows: all rows in RAM were deleted.
+        rows = m.read_rows(m._log_last + 1, -1, True, PAGE_ROWS + 1)
+    if rows and len(rows) > PAGE_ROWS:
+        rows.pop()
+        more = True
+    if rows:
+        if more:
+            older = "{}.{}".format(rows[-1][1], rows[-1][2])
+        if not top:
+            newer = "{}.{}".format(rows[0][1], rows[0][3])
+        # Which of these rows have their printout text on flash.
+        col = m.CSV_FIELDS.index("block_id")
+        ids = []
+        for row in rows:
+            parts = row[0].split(",")
+            if len(parts) > col and parts[col].isdigit():
+                ids.append(int(parts[col]))
+        ids = m.texts_on_flash(ids)
+        shown = rows
+    else:
+        ids = set(m.text_ids())
+        if shown:
+            # The place of the oldest of these rows in the log: "Older" goes
+            # on from there. The rows in RAM are the newest rows on flash.
+            rows = m.read_rows(m._log_last + 1, -1, True, len(shown) + 1)
+            for i in range(len(rows)):
+                if rows[i][0] == shown[-1]:
+                    if i + 1 < len(rows):
+                        older = "{}.{}".format(rows[i][1], rows[i][2])
+                    break
+            else:
+                if rows:
+                    # That row is not on flash: the flash was full. Then
+                    # "Older" starts at the newest row on flash.
+                    older = "{}.{}".format(rows[0][1], rows[0][3])
+    rows = None
+    yield from _table_parts(shown, ids)
+    yield '<i id="pg" data-older="{}" data-newer="{}" data-top="{}"></i>'.format(older, newer, "1" if top else "")
+
+
 @app.route("/api/dash/table")
 async def dash_table(request):
+    """One page of the activity table. No argument: the newest rows.
+
+    before=<part>.<byte>: the rows before that place in the log.
+    after=<part>.<byte>: the rows from that place on.
+    """
     import gc
-    m = _main
-    sessions = _all_sessions()[:20]  # most recent 20 to keep response small
-    available_ids = set(m.text_ids())
     gc.collect()
-    return Response(_table_parts(sessions, available_ids), headers={"Content-Type": "text/html"})
+    return Response(_table_page(_place(request.args.get("before")), _place(request.args.get("after"))),
+                    headers={"Content-Type": "text/html"})
 
 
 # ---------------------------------------------------------------------------

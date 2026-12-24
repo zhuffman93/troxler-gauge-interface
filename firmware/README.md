@@ -66,7 +66,7 @@ A Pico W has little memory (RAM) for the firmware. The largest need is at the st
 
 - The two pages are files and not text in `web.py`.
 - `microdot.py` has no docstrings.
-- The firmware keeps the newest 50 rows in memory as lines of text. All rows are in `readings.csv` on flash.
+- The firmware keeps the newest 50 rows in memory as lines of text. All rows are in the log files on flash. The dashboard reads an older page from these files, 20 rows for each page.
 - Each page goes to the browser in small parts.
 
 The page `http://<IP>/api/debug/raw` shows the free memory and the used memory.
@@ -118,11 +118,22 @@ The unit stores each text in a packed form, as a ZIP file stores a document. The
 - Before the unit stores a packed text, it unpacks the text and compares it with the text from the gauge. If one character is different, the unit stores the text in its original form.
 - Each stored text has a checksum. If a stored text is damaged, the unit shows no text for that row.
 
-The unit holds approximately 3,400 result printouts with their texts. When the storage is full, the unit deletes the oldest part of the log and the texts of that part, and continues. One part has approximately 280 rows. The storage bar then shows a note. To keep all rows, download the CSV file before the storage is full.
+The unit holds approximately 3,300 result printouts with their texts. When the storage is full, the unit deletes the oldest part of the log and the texts of that part, and continues. One part has approximately 280 rows. The storage bar then shows a note. To keep all rows, download the CSV file before the storage is full.
 
 When you delete a row, the unit also deletes the text of its printout. The flash space of that text becomes free later, when the unit removes that part of the log.
 
-The dashboard shows the newest 20 rows. To see the text of an older printout, find its `block_id` in the CSV file. Then open `http://<IP>/api/export/selected?ids=12`, with the `block_id` in the place of 12.
+A delete changes a file on flash, and that change needs free space. If the storage is full, the unit first deletes the oldest part of the log.
+
+The table shows 20 rows on one page. The first page shows the newest rows. The buttons below the table change the page:
+
+- **Older** shows the 20 rows before the rows of the page.
+- **Newer** shows the 20 rows after the rows of the page.
+- **Oldest** shows the first rows of the log.
+- **Newest** shows the newest rows again.
+
+These buttons show only if the log has more than 20 rows. A row of an older page has the same three buttons as a row of the first page.
+
+An older page stays the same when the gauge prints. The cards above the table always show the newest result. To see new printouts in the table, select "Newest".
 
 If the dashboard shows "Storage is full", the unit found no old part of the log to delete. Download the CSV file, then use "Clear log".
 

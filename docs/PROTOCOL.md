@@ -230,9 +230,28 @@ The log has parts. `readings.csv` is the open part: a new row goes to its end. W
 
 When the flash is full, the firmware removes the part with the lowest number. These are the oldest rows. The firmware always keeps the part with the highest number. The firmware does not write a part again.
 
-The CSV download gives all parts as one file: one header line, then all rows, with the oldest row first. The dashboard shows the newest rows.
+The CSV download gives all parts as one file: one header line, then all rows, with the oldest row first.
 
 When you delete a row on the dashboard, the firmware writes spaces over its line in the file. The CSV download does not include these lines.
+
+### Pages of the dashboard
+
+The dashboard shows 20 rows on one page. The first page shows the newest rows, which the firmware keeps in memory. The firmware reads the rows of an older page from the files of the log.
+
+A row in a file has a place: the number of its part and the byte where its line starts. Example: `3.4567` is byte 4567 of `readings_3.csv`. The open part has the number after the newest closed part. A place stays correct when the gauge prints, because a part increases only at its end and keeps its number. Thus the firmware reads only the lines of one page, also when the log is large.
+
+`/api/dash/table` gives one page of the table:
+
+| Request | Page |
+|---------|------|
+| `/api/dash/table` | The newest rows. |
+| `/api/dash/table?before=3.4567` | The 20 rows before that place. |
+| `/api/dash/table?after=3.4567` | The 20 rows from that place on. |
+| `/api/dash/table?after=0.0` | The oldest rows. |
+
+The reply ends with an element that holds the place for the "Older" button and the place for the "Newer" button. If 20 rows or fewer follow a place, the reply is the first page.
+
+`/api/log/delete` gets the names of the rows to delete. The name of a row in memory is its `block_id` and its type: `12-result`. The name of a row of an older page also has its place: `12-result@3.4567`. The firmware deletes that row only if the row with this name starts at this place.
 
 A log from older firmware has a header line with fewer columns. The firmware does not change that file. It gives the file the next part number and starts a new `readings.csv`. The new columns are at the end of a row, so rows with fewer columns stay correct in the CSV download.
 

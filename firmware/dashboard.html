@@ -89,6 +89,13 @@
   .print-row-btn:disabled { border-color: #ccc; color: #ccc; cursor: default; background: #fff; }
   .del-row-btn { padding: 0.1rem 0.4rem; border: 1.5px solid #c0392b; border-radius: 4px; background: #fff; color: #c0392b; font-size: 0.7rem; font-weight: 700; line-height: 1.2; cursor: pointer; }
   .del-row-btn:hover { background: #c0392b; color: #fff; }
+
+  .pager { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.75rem; }
+  .page-btn { padding: 0.35rem 0.8rem; border: 1.5px solid #1a3a5c; border-radius: 5px; background: #fff; color: #1a3a5c; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+  .page-btn:hover { background: #1a3a5c; color: #fff; }
+  .page-btn:disabled { border-color: #ccc; color: #ccc; cursor: default; background: #fff; }
+  .page-note { flex: 1; text-align: center; font-size: 0.78rem; color: #777; }
+  @media (max-width: 600px) { .page-note { order: 5; flex-basis: 100%; text-align: left; } }
 </style>
 </head>
 <body>
@@ -109,22 +116,53 @@
     <a class="export" href="/api/export">Download CSV</a>
   </div>
   <div id="d-table"></div>
+  <div class="pager" id="pager" style="display:none">
+    <button class="page-btn" id="pg-newest" onclick="go('')">Newest</button>
+    <button class="page-btn" id="pg-newer" onclick="go('after='+newer)">Newer</button>
+    <span class="page-note" id="pg-note"></span>
+    <button class="page-btn" id="pg-older" onclick="go('before='+older)">Older</button>
+    <button class="page-btn" id="pg-oldest" onclick="go('after=0.0')">Oldest</button>
+  </div>
   <p class="refresh">Auto-refreshes every 30 seconds.</p>
 </div>
 <script>
-function loadAll() {
+// The page of the table. '' is the newest rows. An older page is
+// 'before=<place>' or 'after=<place>': the unit gives the places with each page.
+var cur='', older='', newer='', seq=0;
+function el(id){return document.getElementById(id);}
+function loadAll(turn) {
+  var my=++seq;
   fetch('/api/dash/main').then(function(r){return r.json();}).then(function(d){
-    document.getElementById('h-model').textContent=d.model;
-    document.getElementById('h-company').textContent=d.company;
-    document.getElementById('h-serial').textContent=d.serial;
-    document.getElementById('d-alert').innerHTML=d.alert;
-    document.getElementById('d-summary').innerHTML=d.summary;
-    document.getElementById('d-storage').innerHTML=d.storage;
-    return fetch('/api/dash/table');
+    el('h-model').textContent=d.model;
+    el('h-company').textContent=d.company;
+    el('h-serial').textContent=d.serial;
+    el('d-alert').innerHTML=d.alert;
+    el('d-summary').innerHTML=d.summary;
+    el('d-storage').innerHTML=d.storage;
+    if(my!==seq) throw 0;
+    return fetch('/api/dash/table'+(cur?'?'+cur:''));
   }).then(function(r){return r.text();}).then(function(html){
-    document.getElementById('d-table').innerHTML=html;
-  });
+    if(my!==seq) return;
+    // A refresh of the same page keeps the selected rows selected.
+    var ids=turn===true?[]:Array.from(document.querySelectorAll('.row-select:checked'))
+      .map(function(cb){return cb.dataset.id;});
+    el('d-table').innerHTML=html;
+    var d=el('pg')?el('pg').dataset:{top:'1'};
+    older=d.older||''; newer=d.newer||'';
+    if(d.top) cur='';
+    el('pager').style.display=(d.top&&!older)?'none':'flex';
+    el('pg-newest').disabled=el('pg-newer').disabled=!!d.top;
+    el('pg-older').disabled=el('pg-oldest').disabled=!older;
+    el('pg-note').textContent=d.top?'':'Older rows. Select "Newest" to see new printouts.';
+    document.querySelectorAll('.row-select').forEach(function(cb){
+      var i=ids.indexOf(cb.dataset.id);
+      if(i>=0){cb.checked=true;ids.splice(i,1);}
+    });
+    updatePrintBtn();
+    if(turn===true) document.querySelector('.toolbar').scrollIntoView();
+  }).catch(function(){});
 }
+function go(page){cur=page;loadAll(true);}
 loadAll();
 setInterval(loadAll, 30000);
 
